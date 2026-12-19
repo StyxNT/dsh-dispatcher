@@ -1,0 +1,127 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join, dirname } from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { createInterface } from 'node:readline';
+
+export const home = process.env.DISPATCHER_HOME || (process.platform === 'win32'
+  ? join(homedir(), 'AppData', 'Local', 'agent-dispatcher')
+  : join(homedir(), '.local', 'state', 'agent-dispatcher'));
+
+export function runtime() {
+  const config = join(home, 'desktop.json');
+  const cli = process.env.DSH_CLI;
+  const exe = process.env.DSH_DESKTOP_EXE || (!cli && existsSync(config)
+    ? JSON.parse(readFileSync(config, 'utf8')).exe : null);
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (/^(GH_|GITHUB_|GIT_|OPENAI_|ANTHROPIC_|AWS_|AZURE_|NPM_TOKEN|NODE_OPTIONS|ELECTRON_RUN_AS_NODE|DISPATCHER_)/i.test(key)) delete env[key];
+  }
+  if (exe) {
+    if (!isAbsolute(exe) || !existsSync(exe)) throw Error('Desktop executable missing. Check desktop.json');
+    const entry = join(dirname(exe), 'resources', 'app.asar', 'dsh', 'node_modules',
+      '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js');
+    if (!existsSync(join(dirname(exe), 'resources', 'app.asar'))) throw Error('Desktop package missing');
+    env.ELECTRON_RUN_AS_NODE = '1';
+    return { bin: exe, args: ['--expose-internals', entry], env, source: 'desktop' };
+  }
+  if (cli && (!isAbsolute(cli) || !existsSync(cli) || /\.(cmd|bat|ps1)$/i.test(cli)))
+    throw Error('DSH_CLI must be an absolute executable or Node entry point');
+  if (cli && /\.[cm]?js$/i.test(cli)) return { bin: process.execPath, args: [cli], env, source: 'node' };
+  if (!cli && process.platform === 'win32') throw Error('Configure desktop.json or DSH_DESKTOP_EXE first');
+  return { bin: cli || 'dsh', args: [], env, source: 'cli' };
+}
+
+export function doctor(rt) {
+  function probe(args) {
+    const p = spawnSync(rt.bin, [...rt.args, ...args], {
+      env: rt.env, windowsHide: true, timeout: 30000, encoding: 'utf8', shell: false
+    });
+    if (p.status !== 0) throw Error('DSH probe failed: ' + (p.error?.code || p.status) + ' ' + clean(p.stderr || '').slice(-400));
+    return p.stdout;
+  }
+  const version = probe(['--version']).trim();
+  const help = probe(['headless', '--help']);
+  for (const flag of ['--json', '--session-id', '--permission-mode', '--approval-policy']) {
+    if (!help.includes(flag)) throw Error('Headless missing ' + flag);
+  }
+  return { source: rt.source, version, headless: true };
+}
+
+export function clean(text) {
+  return text.replace(/\b(?:sk-|gh[pousr]_|github_pat_)[\w-]{10,}/gi, '[REDACTED]')
+    .replace(/((?:authorization|api[_-]?key|token|password|secret)["']?\s*[:=]\s*["']?(?:Bearer\s+)?)[^"'\s,}]+/gi, '$1[REDACTED]')
+    .replace(/(Bearer\s+)[\w.-]+/gi, '$1[REDACTED]');
+}
+
+// Keep only progress counts and the terminal answer. Discard intermediate model and tool content.
+export async function execute(rt, job, prompt, publish, cancelled) {
+  const args = [...rt.args, 'headless', '--json', '--permission-mode', job.permission,
+    '--approval-policy', 'never'];
+  if (job.session) args.push('--session-id', job.session);
+  args.push('-');
+  const proc = spawn(rt.bin, args, {
+    env: rt.env, cwd: job.cwd, windowsHide: true, shell: false, stdio: ['pipe','pipe','pipe']
+  });
+  let stop, fault, final, opened = false, diagnostic = '';
+  const closed = new Promise(resolve => {
+    proc.on('error', e => { fault = e.code || 'spawn failed'; });
+    proc.once('close', code => resolve(code));
+  });
+  proc.stdin.on('error', e => { fault = e.code; });
+  proc.stderr.on('data', b => {
+    for (const line of String(b).split(/\r?\n/)) {
+      if (/^(?:Error:|dsh: (?!reasoning)|[A-Z_]+:)/i.test(line)) diagnostic = clean(line).slice(0, 360);
+    }
+  });
+  const lines = createInterface({ input: proc.stdout, crlfDelay: Infinity });
+  let force;
+  function abort(reason) {
+    if (stop) return;
+    stop = reason;
+    proc.kill('SIGTERM');
+    force = setTimeout(() => proc.kill('SIGKILL'), 3000);
+  }
+  const interrupt = () => abort('cancelled');
+  process.on('SIGINT', interrupt);
+  process.on('SIGTERM', interrupt);
+  const timer = setInterval(() => { if (cancelled()) interrupt(); }, 250);
+  const deadline = setTimeout(() => abort('timeout'), job.timeout * 1000);
+  try {
+    proc.stdin.end(prompt, 'utf8');
+    for await (const line of lines) {
+      if (!line.trim()) continue;
+      let event;
+      try { event = JSON.parse(line); } catch { fault = 'invalid JSON stream'; continue; }
+      if (!event?.type || final) { fault = 'unexpected event'; continue; }
+      if (event.type === 'session') {
+        if (opened || !/^[a-z0-9._-]{1,200}$/i.test(event.sessionId || '') ||
+            (job.session && job.session !== event.sessionId)) {
+          fault = 'session mismatch'; abort('failed'); continue;
+        }
+        job.session = event.sessionId;
+        opened = true;
+        publish();
+      }
+      if (event.type === 'tool_call') { job.tools++; publish(); }
+      if (event.type === 'error') fault = clean(String(event.message || event.error?.message || 'DSH error')).slice(0,360);
+      if (event.type === 'final') final = event;
+    }
+    job.exitCode = await closed;
+    job.reason = final?.reason?.kind ?? null;
+    if (stop || fault || job.exitCode !== 0 || !opened || final?.sessionId !== job.session ||
+        job.reason !== 'completed' || typeof final?.text !== 'string' || !final.text.trim()) {
+      job.status = stop || 'failed';
+      job.error = fault || diagnostic || (job.reason || 'missing valid final event');
+      return;
+    }
+    job.status = 'reported';
+    job.answer = clean(final.text).slice(0, 32000);
+    job.truncated = final.text.length > 32000;
+  } finally {
+    if (proc.exitCode === null && !proc.signalCode && proc.pid) proc.kill('SIGKILL');
+    await closed;
+    clearInterval(timer); clearTimeout(deadline); clearTimeout(force);
+    process.off('SIGINT', interrupt); process.off('SIGTERM', interrupt);
+  }
+}
