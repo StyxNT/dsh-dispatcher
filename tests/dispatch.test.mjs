@@ -35,20 +35,65 @@ test('doctor, read-only, metadata, redaction and duplicate ids', t=>{
   assert.equal(r.status,'reported');
   assert.equal(r.answer,'OK token=[REDACTED]');
   assert.equal(call('status')[0].tools,1);
+  assert.equal(r.tokens,34);
+  assert.equal(r.events[0].detail,'a.txt');
+  assert.equal(r.events[0].status,'completed');
+  assert(!JSON.stringify(r).includes('private intermediate'));
   assert.equal(call('status','r').answer,undefined);
   assert.deepEqual(call('result','r'),r);
   call('run','r',task('duplicate'),false);
   call('run','../x',task('invalid'),false);
 });
+test('generic lead-agent prompt, model preset and isolated process records',t=>{
+  const {call,task,env}=fixture(t);
+  const r=call('run','prompt',task('调查'));
+  assert.equal(r.status,'reported');
+  assert.equal(r.answer,'OK token=[REDACTED]');
+  assert.equal(r.preset,'flash-max');
+  const dir=join(env.DISPATCHER_HOME,'tasks','prompt');
+  const transcript=n=>JSON.parse(readFileSync(join(dir,'activity-'+n+'.json'),'utf8'));
+  assert.deepEqual(transcript(1).blocks.map(b=>b.text),['fixture block password=[REDACTED]','checking fixture']);
+  assert(!JSON.stringify(r).includes('fixture block'));
+  assert(!JSON.stringify(call('status','prompt')).includes('checking fixture'));
+  const next=call('resume','prompt','continue');
+  assert.equal(next.activityVersion,r.activityVersion);
+  assert.equal(transcript(2).blocks.length,2);
+  env.DISPATCHER_ACTIVITY='off';
+  const last=call('resume','prompt','stop recording');
+  assert.equal(last.activityVersion,0);
+  assert(!existsSync(join(dir,'activity-3.json')));
+});
 test('isolated worktree and exact-session resume', t=>{
-  const {call,task,workspace}=fixture(t);
+  const {call,task,workspace,env}=fixture(t);
   const r=call('run','w',task('edit: 测试',{role:'implement',scope:['a.txt']}));
   assert.deepEqual(r.files,['a.txt']);
+  const review=verdict=>JSON.parse(execFileSync(process.execPath,[cli,'review','w',verdict],{env,encoding:'utf8'}));
+  assert.equal(review('revise').review,'revise');
   const next=call('resume','w','edit: 继续');
   assert.equal(next.attempt,2);
+  assert.equal(next.review,undefined);
+  assert.equal(next.events.length,1);
+  assert.equal(next.tokens,34);
+  assert.equal(next.usage.context,34);
+  assert.equal(next.usage.input,30);
+  assert.equal(next.usage.output,4);
+  assert.equal(next.usage.cacheRead,18);
+  assert.equal(next.usage.cacheInput,30);
+  assert.equal(next.usage.timedOutput,4);
+  assert(next.usage.elapsedMs > 0);
+  assert.equal(review('accept').review,'accept');
   assert.equal(next.session,r.session);
   assert.equal(readFileSync(join(r.cwd,'a.txt'),'utf8'),'second');
   assert.equal(readFileSync(join(workspace,'a.txt'),'utf8'),'original');
+});
+test('project metadata leaves the actual execution workspace intact',t=>{
+  const {call,task,workspace,env}=fixture(t);
+  call('run','invalid',task('inspect',{projectRoot:'relative'}),false);
+  const projectRoot=join(workspace,'..');
+  const result=call('run','local',task('inspect',{projectRoot}));
+  assert.equal(result.cwd,workspace);
+  const metadata=join(env.DISPATCHER_HOME,'tasks','local','project.json');
+  assert.equal(JSON.parse(readFileSync(metadata,'utf8')).root,projectRoot);
 });
 test('reject invalid scope, unexpected files, and dirty baseline',t=>{
   const {call,task,workspace}=fixture(t);
@@ -73,10 +118,71 @@ test('cancel an active worker and reject concurrent resume',async t=>{
   const exited=new Promise(resolve=>p.once('close',resolve));
   p.stdin.end(task('hang'));
   const file=join(env.DISPATCHER_HOME,'tasks','live','state.json');
-  for(let i=0;i<100&&!existsSync(file);i++) await delay(40);
-  assert.equal(call('status','live').status,'running');
-  call('resume','live','collision',false);
+  for(let i=0;i<100;i++) {
+    if (existsSync(file) && JSON.parse(readFileSync(file,'utf8')).tokens===34) break;
+    if (p.exitCode!==null) break;
+    await delay(40);
+  }
+  const active=call('status','live');
+  assert.equal(active.status,'running',active.error);
+  assert.equal(active.tokens,34);
+  assert.match(call('resume','live','collision',false).error,/EEXIST/);
   call('cancel','live');
   assert.equal(await exited,1);
   assert.equal(call('status','live').status,'cancelled');
+});
+test('dialogue requests are stored per round without prompts or secrets',t=>{
+  const {call,task,env}=fixture(t);
+  const first=[
+    'first body password=round-one-secret',
+    'Authorization: Bearer header-secret',
+    'https://alice:urlsecret@example.com/path',
+    'C:\\Users\\Alice\\project',
+    '/home/bob/project',
+    '-----BEGIN RSA PRIVATE KEY-----',
+    'pem-secret-body',
+    '-----END RSA PRIVATE KEY-----',
+    'ok 1 - keeps report'
+  ].join('\n');
+  const r=call('run','dialogue-rounds',task(first));
+  assert.equal(r.status,'reported');
+  const dir=join(env.DISPATCHER_HOME,'tasks','dialogue-rounds');
+  const req1=JSON.parse(readFileSync(join(dir,'request-1.json'),'utf8'));
+  assert.deepEqual(req1,{text:[
+    'first body password=[REDACTED]',
+    'Authorization: [REDACTED]',
+    'https://[REDACTED]@example.com/path',
+    '~\\project',
+    '~/project',
+    '[REDACTED]',
+    'ok 1 - keeps report'
+  ].join('\n'),truncated:false});
+  const raw1=readFileSync(join(dir,'request-1.json'),'utf8');
+  for(const secret of ['round-one-secret','header-secret','urlsecret','alice','Alice','bob',
+    'pem-secret-body','You are a DSH worker','supervised by the lead agent',
+    'Assignment from the lead agent','private intermediate'])
+    assert(!raw1.includes(secret),secret);
+  call('resume','dialogue-rounds','second feedback token=round-two-secret\nline two');
+  const req2=JSON.parse(readFileSync(join(dir,'request-2.json'),'utf8'));
+  assert.deepEqual(req2,{text:'second feedback token=[REDACTED]\nline two',truncated:false});
+  const raw2=readFileSync(join(dir,'request-2.json'),'utf8');
+  assert(!raw2.includes('round-two-secret'));
+  assert(!raw2.includes('first body'));
+  assert.equal(existsSync(join(dir,'request-3.json')),false);
+  const status=call('status','dialogue-rounds');
+  for(const key of ['request','reply','requestTruncated','replyTruncated','dialogue'])
+    assert.equal(status[key],undefined,key);
+  for(const row of call('status')){
+    for(const key of ['request','reply','dialogue']) assert.equal(row[key],undefined,key);
+  }
+  assert.equal(call('result','dialogue-rounds').request,undefined);
+});
+test('dialogue requests truncate at 32000 characters',t=>{
+  const {call,task,env}=fixture(t);
+  const r=call('run','long-dialogue',task('report line\n'+'x'.repeat(40000)));
+  assert.equal(r.status,'reported');
+  const req=JSON.parse(readFileSync(join(env.DISPATCHER_HOME,'tasks','long-dialogue','request-1.json'),'utf8'));
+  assert.equal(req.text.length,32000);
+  assert.equal(req.truncated,true);
+  assert.match(req.text,/^report line\n/);
 });

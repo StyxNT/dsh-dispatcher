@@ -5,21 +5,33 @@ const args = process.argv.slice(2);
 const send = e => console.log(JSON.stringify(e));
 if (args.includes('--version')) { console.log('fixture'); process.exit(0); }
 if (args.includes('--help')) { console.log('--json --session-id --permission-mode --approval-policy'); process.exit(0); }
-const prompt = readFileSync(0,'utf8').split('Assignment from Codex:\n').at(-1);
+const fullPrompt = readFileSync(0,'utf8');
+assert.ok(fullPrompt.startsWith('You are a DSH worker supervised by the lead agent. '));
+assert.ok(fullPrompt.includes('\nAssignment from the lead agent:\n'));
+const prompt = fullPrompt.split('Assignment from the lead agent:\n').at(-1);
 const value = k => args[args.indexOf(k)+1];
 const id = 'session-test';
+assert.ok(args.includes('--patch'));
+const overlay=readFileSync(value('--patch'),'utf8');
+assert.match(overlay,/model: deepseek-flash\s+reasoningEffort: max\s*$/);
+assert.match(overlay,/provider: deepseek-account/);
 assert.equal(value('--approval-policy'),'never');
 assert.equal(args.at(-1),'-');
 assert(!process.env.GH_TOKEN);
 if (args.includes('--session-id')) assert.equal(value('--session-id'),id);
 send({type:'session',sessionId:id});
-send({type:'thinking',text:'private intermediate'});
-send({type:'tool_call',input:'private intermediate'});
+send({type:'status',phase:'step_start'});
+send({type:'thinking',text:'fixture block password=hidden-test'});
+send({type:'text',text:'checking fixture'});
+send({type:'tool_call',tool:'read',callId:'one',input:{file_path:'a.txt',other:'private intermediate'}});
+send({type:'tool_result',callId:'one',status:'completed',result:'private intermediate'});
+send({type:'status',phase:'step_end',usage:{inputTokens:10,cacheReadTokens:18,cacheWriteTokens:2,outputTokens:4}});
 if (prompt.includes('hang')) await new Promise(resolve=>setTimeout(resolve,15000));
 if (prompt.includes('edit:')) {
   assert.equal(value('--permission-mode'),'workspace-write');
   writeFileSync(prompt.includes('escape')?'extra.txt':'a.txt',args.includes('--session-id')?'second':'first');
 } else assert.equal(value('--permission-mode'),'read-only');
+send({type:'text',text:'final copy'});
 if (prompt.includes('broken')) console.log('corrupted');
 if (!prompt.includes('missing')) send({
   type:'final',sessionId:prompt.includes('mismatch')?'unexpected':id,

@@ -1,4 +1,4 @@
 interface:
   display_name: "Agent Dispatcher"
-  short_description: "由 Codex 规划和验收，调度 DeepSeek Harness 调查与实现"
-  default_prompt: "使用 $agent-dispatcher 拆解当前开发任务，委派调查与实现并独立验收。"
+  short_description: "由主代理规划和验收，调度 DeepSeek Harness 调查与实现"
+  default_prompt: "使用 agent-dispatcher Skill 拆解当前开发任务，委派调查与实现并独立验收。"

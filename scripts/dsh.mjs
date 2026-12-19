@@ -1,8 +1,10 @@
+import { fileURLToPath } from 'node:url';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, dirname } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { createTracker } from './events.mjs';
 
 export const home = process.env.DISPATCHER_HOME || (process.platform === 'win32'
   ? join(homedir(), 'AppData', 'Local', 'agent-dispatcher')
@@ -32,6 +34,8 @@ export function runtime() {
   return { bin: cli || 'dsh', args: [], env, source: 'cli' };
 }
 
+const headless = ['headless', '--patch', fileURLToPath(new URL('./flash-max.yml', import.meta.url))];
+
 export function doctor(rt) {
   function probe(args) {
     const p = spawnSync(rt.bin, [...rt.args, ...args], {
@@ -41,7 +45,7 @@ export function doctor(rt) {
     return p.stdout;
   }
   const version = probe(['--version']).trim();
-  const help = probe(['headless', '--help']);
+  const help = probe([...headless, '--help']);
   for (const flag of ['--json', '--session-id', '--permission-mode', '--approval-policy']) {
     if (!help.includes(flag)) throw Error('Headless missing ' + flag);
   }
@@ -54,9 +58,10 @@ export function clean(text) {
     .replace(/(Bearer\s+)[\w.-]+/gi, '$1[REDACTED]');
 }
 
-// Keep only progress counts and the terminal answer. Discard intermediate model and tool content.
-export async function execute(rt, job, prompt, publish, cancelled) {
-  const args = [...rt.args, 'headless', '--json', '--permission-mode', job.permission,
+// Keep the worker's local transcript separate from status and tool metadata.
+export async function execute(rt, job, prompt, publish, cancelled, activity) {
+  const track = createTracker(job);
+  const args = [...rt.args, ...headless, '--json', '--permission-mode', job.permission,
     '--approval-policy', 'never'];
   if (job.session) args.push('--session-id', job.session);
   args.push('-');
@@ -103,7 +108,9 @@ export async function execute(rt, job, prompt, publish, cancelled) {
         opened = true;
         publish();
       }
-      if (event.type === 'tool_call') { job.tools++; publish(); }
+      if (opened && !fault) activity?.(event,job.tools);
+      if (event.type === 'tool_call') job.tools++;
+      if (track(event) || event.type === 'tool_call') publish();
       if (event.type === 'error') fault = clean(String(event.message || event.error?.message || 'DSH error')).slice(0,360);
       if (event.type === 'final') final = event;
     }

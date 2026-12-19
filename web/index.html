@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>派工监控 · Agent Dispatcher</title>
+<link rel="stylesheet" href="/font.css">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/panel.js"></script>
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+  <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="currentColor"/><path d="M10 12h5c6 0 4 16 11 16h4m-4-4 4 4-4 4M10 28h4c6 0 6-16 12-16h4m-4-4 4 4-4 4" fill="none" stroke="var(--inverse)" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/></svg>Agent Dispatcher</div>
+    <h1>派工监控</h1>
+    <label class="select" id="folder"><select id="workspace" aria-label="按工作区筛选"><option value="">全部工作区</option></select></label>
+    <label class="search"><input id="search" type="search" placeholder="搜索任务、项目或 ID" aria-label="搜索任务、项目或 ID"></label>
+  </div>
+</header>
+<main class="wrap">
+  <div class="toolbar">
+    <nav id="filters" aria-label="按状态筛选"></nav>
+    <div class="live" title="仅本机可见，约每秒刷新"><span id="connection" role="status">正在连接</span><span id="updated"></span><button id="refresh" title="立即刷新" aria-label="立即刷新"></button></div>
+  </div>
+  <div class="layout">
+    <aside id="queue">
+      <div class="listTitle"><h2>任务列表</h2><span id="total"></span><span id="order">最近派发优先</span></div>
+      <div id="jobs" aria-label="任务列表"></div>
+      <label class="mobilePick">当前任务<select id="pick"></select></label>
+    </aside>
+    <div id="splitter" role="separator" tabindex="0" aria-label="调整任务列表宽度" aria-orientation="vertical" aria-controls="queue" title="拖动或用左右方向键调宽，双击恢复默认宽度"></div>
+    <section aria-label="任务详情">
+      <div id="empty" class="empty">正在读取派工记录…</div>
+      <div id="detail" hidden>
+        <div class="pad">
+          <div class="title">
+            <h2 id="name"></h2><span id="badge"></span>
+            <div class="controls"><select id="round" aria-label="任务轮次" hidden></select><button id="stop" hidden>停止任务</button></div>
+          </div>
+          <div class="line"><span id="project"></span><span id="meta"></span></div>
+          <div id="summary"></div>
+        </div>
+        <div class="tabs">
+          <button data-tab="dialogue" class="active">派工对话</button>
+          <button data-tab="flow">执行时间线</button>
+          <button data-tab="diff">代码变更</button>
+          <div class="actions">
+            <button id="replay" class="ts-button" hidden>回放</button>
+            <button id="focus" aria-pressed="false" aria-label="专注阅读" title="专注阅读"><span>专注阅读</span></button>
+          </div>
+        </div>
+        <div id="body" tabindex="0" aria-label="派工对话"></div>
+      </div>
+    </section>
+  </div>
+</main>
+<dialog id="usageInfo" aria-labelledby="usageTitle">
+  <form method="dialog"><h2 id="usageTitle">本轮用量</h2><button>关闭</button></form>
+  <dl id="usageData"></dl>
+  <p>生成速度按已计时步骤的输出量估算，包含请求等待，排除工具运行时间。</p>
+  <p>命中率按上报缓存读取量的步骤计算。上下文按最近完整步骤的输入和输出估算，不累加整轮。</p>
+  <p>缺失数据以 — 表示。用量仅供参考，以服务端账单为准。</p>
+</dialog>
+<dialog id="confirm"><h2>停止当前任务？</h2><p id="confirmName"></p><p>将请求终止 DSH，保留已修改的文件和任务记录。</p><div class="line"><button id="back">继续执行</button><button id="yes">确认停止</button></div></dialog>
+</body></html>

@@ -1,23 +1,34 @@
 # Agent Dispatcher
 
-让 Codex 负责设计、拆解和独立验收，通过 DeepSeek Harness Headless 委派调查、实现和返工。每个写任务使用独立 Git worktree，调度器不会自动合并或发布。
+本 Skill 供任意具备读取 Skill 和执行 CLI 权限的主代理调用。主代理负责设计、拆解和独立验收，通过 DeepSeek Harness Headless 委派调查、实现和返工。每个写任务使用独立 Git worktree，调度器不会自动合并或发布。
 
 ## 安装
 
-准备 Node.js 22+、Git 和已授权的 DSH。将此仓库克隆到 `~/.agents/skills/agent-dispatcher`，已有本地仓库也可在该位置创建指向仓库的目录链接。按 [运行时配置](references/cli.md#运行时) 选择 DSH 入口，在仓库根执行以下检查。
+准备 Node.js 22+、Git 和已授权的 DSH。将本仓库克隆或放入主代理可读取的 Skill 目录，例如 `~/.agents/skills/agent-dispatcher`。已有本地仓库也可在该位置创建指向仓库的目录链接。按 [运行时配置](references/cli.md#运行时) 选择 DSH 入口，在仓库根执行以下检查。
 
 ```powershell
 node scripts/dispatch.mjs doctor
-node --test tests/dispatch.test.mjs
+node --test tests/*.test.mjs
+node scripts/dispatch.mjs dashboard
 ```
+
+新任务和续派默认使用 DeepSeek Flash，思考强度为 `max`。预设仅在调度器启动的 Headless 进程中生效，需已授权的 `deepseek-account` 账号插件。
 
 诊断命令验证 CLI 能力。测试使用本地替身，不会调用外部模型。真实派工会把任务及工具读取的相关内容发送给 DSH 配置的模型服务，并可能产生费用。
 
-新建 Codex 会话，输入 `使用 $agent-dispatcher 调查这个项目的测试入口，只读，不修改文件`。需要与其他 Skill 自动协作时，将 [默认规则](references/auto.md) 加到获准项目的 AGENTS.md 或个人 Codex 全局指令。规则由模型遵循，无法强制拦截每次编辑。
+新建主代理会话，输入 `使用 agent-dispatcher Skill 调查这个项目的测试入口，只读，不修改文件`。需要与其他 Skill 自动协作时，将 [默认规则](references/auto.md) 加到获准项目的 AGENTS.md 或主代理的全局指令。规则由模型遵循，无法强制拦截每次编辑。
+
+## 任务监控
+
+收件箱左侧为任务列表，右侧默认打开派工对话。拖动中间的分隔条可以调整列表宽度，双击恢复默认。浏览器会记住所选工作区和列表宽度。点击“专注阅读”可暂时隐藏列表和摘要，按 Esc 返回。
+
+在“派工对话”中查看主代理本轮的派工指令或续派反馈、DSH 上报的思考与进度、工具调用、最终回复和主代理的验收状态。执行过程在运行时默认展开，结束后自动收起，点击即可回看。思考片段默认折叠。设置环境变量 `DISPATCHER_ACTIVITY=off` 可以关闭后续轮次的过程正文记录。对话只在本机显示，会尝试隐藏常见凭证，仍应避免在任务正文中写入敏感信息。
+
+派工时，主代理提供本机面板链接和关键进度更新。可在 [本地面板](http://127.0.0.1:47831/) 查看并行任务、文件操作、命令摘要、Token 用量、估算生成速度、缓存命中率、上下文占用、执行时间和实际代码变更，切换历史轮次、回放或停止任务。详见 [使用与隐私边界](references/cli.md#本机任务监控)。
 
 ## 示例
 
-- `用 $tdd 实现空列表求和，按行为逐轮验收。`
+- `使用 TDD Skill 实现空列表求和，按行为逐轮验收。`
 - `Delegate：让 DSH 复现这个问题，先给我最小复现和证据。`
 - `Solo：这次你亲自修改，不要调用外部模型。`
 
