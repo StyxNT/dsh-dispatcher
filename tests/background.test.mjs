@@ -143,3 +143,49 @@ test('concurrent requests keep independent notices across unrelated journal upda
   broker.end();
   assert.equal((await check()).events.length,0);
 });
+
+test('native sandbox event escalates once and resume retains the sandbox but refreshes host metadata',t=>{
+  const {call,start}=setup(t);
+  const lead={agent:'codex',sandbox:'workspace-write',policy:'on-request',reviewer:'auto_review'};
+  const receipt=start('native','native-test',{role:'test',permission:'read-only',approval:'sandbox',lead});
+  assert.equal(receipt.permission,'read-only');
+  const batch=call(['wait','native','--timeout','5']);
+  const e=batch.events[0];
+  assert.equal(e.type,'approval_required');
+  assert.equal(e.stage,'lead');
+  assert.equal(e.native,true);
+  assert.equal(e.target,'workspace-write');
+  assert(!('risk' in e));
+  assert(!JSON.stringify(batch).includes('mock.txt'));
+  const p=call(['pending','native'])[0];
+  assert.equal(p.permission,'read-only');
+  assert.equal(JSON.parse(p.action).file_path,'mock.txt');
+  assert.equal(p.id,e.requestId);
+  call(['decide','native',p.id,'escalate']);
+  const user=call(['wait','native','--cursor',batch.cursor,'--timeout','5']);
+  assert.equal(user.events[0].stage,'user');
+  call(['decide','native',p.id,'allow'],'',false);
+  call(['decide','native',p.id,'user-allow']);
+  assert.equal(call(['wait','native','--cursor',user.cursor,'--timeout','5']).events[0].type,'completed');
+  const first=call(['result','native']);
+  assert.deepEqual(first.lead,lead);
+  assert.equal(first.approvals[0].by,'user');
+  assert.equal(first.reviewTokens,null);
+  const resume=call(['resume','native','--background'],'native-test deny');
+  assert.equal(resume.approval,'sandbox');
+  const next=call(['wait','native','--timeout','5']).events[0];
+  assert.notEqual(next.requestId,p.id);
+  call(['decide','native',p.id,'allow'],'',false);
+  call(['decide','native',next.requestId,'deny']);
+  assert.equal(call(['wait','native','--timeout','5','--cursor',call(['events','native']).cursor]).active.length,0);
+  const second=call(['result','native']);
+  assert.equal(second.approvals[0].outcome,'rejected');
+  assert.equal(second.lead,undefined);
+});
+
+test('invalid sandbox, timeout, host metadata and write without scope fail before startup',t=>{
+  const {start}=setup(t);
+  for(const spec of [{permission:'danger-full-access'},{permission:'workspace-write'},
+      {approvalTimeout:301},{approvalTimeout:0},{lead:{agent:'unknown-host'}},{lead:{path:'private'}}])
+    assert.ok(start('bad','never',spec,false,false).error);
+});

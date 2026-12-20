@@ -104,7 +104,10 @@ aside[hidden]~section{grid-column:1/-1}
 select#round{height:28px;padding:0 7px;font-size:.83rem;color:var(--accent)}
 #name{font-size:clamp(1.05rem,1.34vw,1.32rem);font-weight:630;line-height:1.36;overflow-wrap:anywhere;min-width:0}
 .approval-mode{display:inline-flex;align-items:center;flex:none;padding:1px 6px;border:1px solid color-mix(in srgb,var(--accent) 16%,var(--line));border-radius:5px;background:var(--tint);color:var(--accent);font-size:.7rem;font-weight:600;line-height:1.5;white-space:nowrap}
+.approval-mode.dsh-mode{background:var(--soft);border-color:var(--line);color:var(--muted);font-weight:550}
+.approval-mode.policy-mode{background:var(--tint);border-color:color-mix(in srgb,var(--accent) 16%,var(--line));color:var(--accent)}
 .approval-mode.unknown{background:var(--soft);border-color:var(--line);color:var(--muted);font-weight:500}
+.host-permissions{font-size:.76rem;color:var(--muted);overflow-wrap:anywhere}
 #meta,.detail,.empty,.note,.time,.counts span{color:var(--muted)}
 #meta{white-space:pre-wrap;overflow-wrap:anywhere}
 #summary{display:flex;align-items:center;flex-wrap:wrap;gap:6px 0;margin:9px 0 3px}
@@ -244,6 +247,7 @@ dialog .line{justify-content:end}
  .counts:nth-child(odd){border:0;margin-left:0;padding-left:0}
  .tabs{gap:10px}
  .actions{gap:4px}
+ .title .approval-mode{max-width:100%;white-space:normal}
  #focus,.ts-button{padding:5px 7px}
  .tabs [data-tab]{font-size:.82rem}
  .evt{grid-template-columns:29px 1fr auto;gap:2px 10px}

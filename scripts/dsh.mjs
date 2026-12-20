@@ -51,7 +51,7 @@ export function doctor(rt) {
     if (!help.includes(flag)) throw Error('Headless missing ' + flag);
   }
   return { source: rt.source, version, headless: true,
-    defaultApproval: rt.source==='desktop'?'tiered':'strict',
+    defaultApproval: rt.source==='desktop'?'sandbox':'strict',
     pinnedReviewVersion: '0.3.0-rc.4' };
 }
 
@@ -64,20 +64,21 @@ export function clean(text) {
 // Keep the worker's local transcript separate from status and tool metadata.
 export async function execute(rt, job, prompt, publish, cancelled, activity) {
   const track = createTracker(job);
-  const review = job.approval && job.approval !== 'strict';
+  const native=job.approval==='sandbox';
+  const review=job.approval!=='strict';
+  if(!['sandbox','tiered','supervised','strict'].includes(job.approval) ||
+     job.permission!==(job.base?'workspace-write':'read-only'))throw Error('Invalid dispatcher permissions');
   const dir = join(home,'tasks',job.id);
   const flags = [...headless];
   if (review) {
-    if (!['read-only','workspace-write'].includes(job.permission) ||
-        job.permission !== (job.base?'workspace-write':'read-only')) throw Error('Invalid role sandbox');
     if (!['desktop','node'].includes(rt.source)) throw Error('Review requires a compatible desktop runtime');
     const patch = join(dir,'review-'+job.attempt+'.yml');
-    const plugin = new URL('./review-plugin.mjs',import.meta.url).href;
+    const plugin = new URL(native?'./native-plugin.mjs':'./review-plugin.mjs',import.meta.url).href;
     writeFileSync(patch,readFileSync(flags[2],'utf8')+'\n- insert:\n    - id: dispatcher-review\n      name: '+JSON.stringify(plugin)+'\n',{flag:'wx',mode:0o600});
     flags[2] = patch;
   }
   const args = [...rt.args, ...flags, '--json', '--permission-mode', job.permission,
-    '--approval-policy', 'never'];
+    '--approval-policy', native?'ask':'never'];
   if (job.session) args.push('--session-id', job.session);
   args.push('-');
   const proc = spawn(rt.bin, args, {
@@ -122,7 +123,7 @@ export async function execute(rt, job, prompt, publish, cancelled, activity) {
       if (stop) return;
       try {
         if (!ready) {
-          if (m?.type !== 'ready') return failReview();
+          if (m?.type !== 'ready'||(native && m.bridge!=='native')) return failReview();
           ready = true;
           clearTimeout(startup);
           proc.stdin.end(prompt,'utf8');

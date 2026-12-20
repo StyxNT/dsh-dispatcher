@@ -21,8 +21,9 @@ export function approvalsCommand(dir,job,args) {
   if (!args.length) return rows.flatMap(row=>{
     try {
       const p = read(pendingFile(dir,row.id));
-      if (reviewable(p.action) && ['low','medium'].includes(p.risk) && Date.parse(p.expires) > Date.now())
-        return [{...row,risk:p.risk,action:p.action,expires:p.expires}];
+      const native=job.approval==='sandbox';
+      if (reviewable(p.action) && (native ? p.native===true : ['low','medium'].includes(p.risk)) && Date.parse(p.expires)>Date.now())
+        return [{...row,...(native?{native:true,cwd:job.cwd,permission:job.permission}:{risk:p.risk}),action:p.action,expires:p.expires}];
     } catch { /* already resolved */ }
     return [];
   });
@@ -53,8 +54,8 @@ export function createApprovals({dir,job,publish,send,cancelled,now=Date.now}) {
   // round before publishing state or letting the suspended call proceed.
   const journal = join(dir,'approval-history-'+job.attempt+'.jsonl');
   function record(row,event) {
-    const {id,tool,stage,by,outcome,at,updated,risk} = row;
-    const line = JSON.stringify({id,tool,stage,by,outcome,at,updated,risk,event});
+    const {id,tool,stage,by,outcome,at,updated,risk,target} = row;
+    const line = JSON.stringify({id,tool,stage,by,outcome,at,updated,risk,target,event});
     appendFileSync(journal,line+'\n',{flag:job.historyVersion?'a':'wx',mode:0o600});
     job.historyVersion = (job.historyVersion || 0) + 1;
   }
@@ -72,15 +73,23 @@ export function createApprovals({dir,job,publish,send,cancelled,now=Date.now}) {
   function message(m) {
     if (!uuid.test(m?.id)) throw Error('Invalid approval identifier');
     const {id} = m;
-    if (m.type === 'start') {
+    const native=job.approval==='sandbox';
+    if(m.type!=='withdraw' && (m.type==='native')!==native)throw Error('Approval channel mismatch');
+    if (m.type === 'start' || m.type==='native') {
       if (job.approvals.some(r=>r.id===id) || live.size>=80) throw Error('Invalid approval start');
       const row = {id,tool:/^[a-zA-Z][\w.-]{0,63}$/.test(m.tool)?m.tool:'tool',
         stage:'auto',by:'auto',outcome:'pending',at:stamp(),updated:stamp()};
       if (job.approvals.length>=80)
         job.approvals.splice(job.approvals.findIndex(r=>r.stage==='closed'),1);
       job.approvals.push(row);
+      const call={row};
+      live.set(id,call);
+      if(native){
+        Object.assign(row,{stage:'lead',by:'lead'});
+        if(cancelled())return close(row,'cancelled','system');
+        return waitForLead(call,m);
+      }
       record(row,'start');
-      live.set(id,{row});
       publish();
       return;
     }
@@ -105,13 +114,25 @@ export function createApprovals({dir,job,publish,send,cancelled,now=Date.now}) {
     row.updated=stamp();
     record(row,m.decision==='allow'?'auto_allow':'auto_ask');
     if (m.hard) return close(row,'rejected','system',true,'blocked');
+    return waitForLead(call,m);
+  }
+  function waitForLead(call,m){
+    const {row}=call, {id}=row;
+    const native=job.approval==='sandbox';
     if (!reviewable(m.action)) return close(row,'rejected','system',true,'unsafe');
-    call.until = Math.min(now()+300000, Date.parse(job.started)+job.timeout*1000);
+    if(native){
+      const args=JSON.parse(m.action);
+      if(!['workspace-write','danger-full-access'].includes(args.sandbox_permissions) ||
+         args.sandbox_permissions===job.permission || typeof args.justification!=='string' || !args.justification.trim())
+        return close(row,'rejected','system',true,'blocked');
+      row.target=args.sandbox_permissions;
+    }
+    call.until = Math.min(now()+1000*(job.approvalTimeout??300), Date.parse(job.started)+job.timeout*1000);
     const expires = new Date(call.until).toISOString();
-    call.snapshot = JSON.stringify({action:m.action,risk:m.risk,expires});
+    call.snapshot = JSON.stringify({action:m.action,...(native?{native:true}:{risk:m.risk}),expires});
     writeFileSync(pendingFile(dir,id),call.snapshot,{flag:'wx',mode:0o600});
     Object.assign(row,{stage:'lead',by:'lead',updated:stamp()});
-    record(row,'lead_wait');
+    record(row,native?'native_ask':'lead_wait');
     row.notice=job.historyVersion;
     publish();
   }

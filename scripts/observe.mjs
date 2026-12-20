@@ -83,7 +83,7 @@ export async function observe(op,args,root,readStatus) {
         // Workers predating notice numbers can repeat a reminder after a journal update.
         if(seen && (row.notice??notice)<=seen.notice)continue;
         urgent.push({task:id,attempt,type:'approval_required',stage:row.stage,
-          requestId:row.id,risk:row.risk,expires:row.expires});
+          requestId:row.id,risk:row.risk,expires:row.expires,...(row.native?{native:true,target:row.target}:{})});
       }
     }
     urgent.sort((a,b)=>Date.parse(a.expires)-Date.parse(b.expires));

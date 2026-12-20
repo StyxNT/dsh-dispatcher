@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import {
   MAX_APPROVALS,
   sanitizeApprovals,
+  approvalHistory,
   waitingStages,
   approvalSummary,
   approvalStatus,
@@ -13,6 +14,18 @@ import {
   approvalModeTitle,
   isApprovalMode,
   APPROVAL_MODE_LABELS,
+  approvalNativePolicy,
+  approvalNativeLabel,
+  approvalNativeTitle,
+  approvalModelReview,
+  approvalModelReviewLabel,
+  approvalPermissionLabel,
+  approvalPermissionTitle,
+  isApprovalPermission,
+  approvalBadges,
+  APPROVAL_PERMISSION_LABELS,
+  APPROVAL_NATIVE_LABELS,
+  APPROVAL_REVIEW_LABELS,
 } from '../web/approvals.mjs';
 
 const uuid = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -188,20 +201,188 @@ test('waitingStages, approvalSummary and approvalStatus derive read-only display
 
 test('approvalModeLabel and approvalModeTitle map known modes and never guess missing ones', () => {
   assert.deepEqual(APPROVAL_MODE_LABELS, {
+    sandbox: '仅审提权',
     tiered: '分级审批',
     supervised: '逐次确认',
     strict: '仅沙箱',
   });
-  for (const [mode, label] of Object.entries({tiered: '分级审批', supervised: '逐次确认', strict: '仅沙箱'})) {
+  for (const [mode, label] of Object.entries({
+    sandbox: '仅审提权',
+    tiered: '分级审批',
+    supervised: '逐次确认',
+    strict: '仅沙箱',
+  })) {
     assert.equal(isApprovalMode(mode), true);
     assert.equal(approvalModeLabel(mode), label);
     assert.match(approvalModeTitle(mode), new RegExp(mode));
   }
-  for (const mode of [undefined, null, '', 'full', 'TIERED', 'strict ', 'toString', '__proto__', 0, true, {}]) {
+  assert.match(approvalModeTitle('sandbox'), /无模型审查/);
+  assert.match(approvalModeTitle('sandbox'), /原生申请额外权限/);
+  assert.match(approvalModeTitle('sandbox'), /必要时转用户/);
+  assert.match(approvalModeTitle('strict'), /无模型审查/);
+  assert.match(approvalModeTitle('strict'), /不转交/);
+  assert.match(approvalModeTitle('tiered'), /模型分级审查/);
+  assert.match(approvalModeTitle('tiered'), /主代理复核/);
+  assert.match(approvalModeTitle('supervised'), /模型审查/);
+  assert.match(approvalModeTitle('supervised'), /逐次确认/);
+  for (const mode of [undefined, null, '', 'full', 'TIERED', 'strict ', 'toString', '__proto__', 0, true, {}, '<script>']) {
     assert.equal(isApprovalMode(mode), false, String(mode));
     assert.equal(approvalModeLabel(mode), '审批模式未记录', String(mode));
-    assert.equal(approvalModeTitle(mode), '本轮审批模式未记录', String(mode));
+    assert.equal(approvalModeTitle(mode), '本轮审批模式未记录，不推断原生策略或模型审查', String(mode));
   }
+});
+
+test('approval modes expose native ask/never and the model review switch without guessing', () => {
+  assert.deepEqual(APPROVAL_NATIVE_LABELS, {ask: '提权需申请', never: '禁止提权'});
+  assert.deepEqual(APPROVAL_REVIEW_LABELS, {on: '模型审查：开', off: '模型审查：关'});
+  const expected = {
+    sandbox: {native: 'ask', review: false},
+    strict: {native: 'never', review: false},
+    tiered: {native: 'never', review: true},
+    supervised: {native: 'never', review: true},
+  };
+  for (const [mode, want] of Object.entries(expected)) {
+    assert.equal(approvalNativePolicy(mode), want.native, mode);
+    assert.equal(approvalNativeLabel(mode), want.native==='ask'?'提权需申请':'禁止提权', mode);
+    assert.match(approvalNativeTitle(mode), new RegExp(want.native), mode);
+    assert.equal(approvalModelReview(mode), want.review, mode);
+    assert.equal(approvalModelReviewLabel(mode), want.review ? '模型审查：开' : '模型审查：关', mode);
+  }
+  for (const mode of [undefined, null, '', 'full', 'TIERED', 'toString', '__proto__', 0, true, {}]) {
+    assert.equal(approvalNativePolicy(mode), null, String(mode));
+    assert.equal(approvalNativeLabel(mode), '原生策略未记录', String(mode));
+    assert.equal(approvalNativeTitle(mode), 'DSH 原生 ask/never 未记录', String(mode));
+    assert.equal(approvalModelReview(mode), null, String(mode));
+    assert.equal(approvalModelReviewLabel(mode), '模型审查未记录', String(mode));
+  }
+});
+
+test('approval permission labels map the two sandbox modes and never guess missing values', () => {
+  assert.deepEqual(APPROVAL_PERMISSION_LABELS, {
+    'read-only': '仅可查看',
+    'workspace-write': '工作区内修改',
+  });
+  for (const [permission, label] of Object.entries(APPROVAL_PERMISSION_LABELS)) {
+    assert.equal(isApprovalPermission(permission), true);
+    assert.equal(approvalPermissionLabel(permission), label);
+    assert.match(approvalPermissionTitle(permission), /受限沙箱/);
+    assert.match(approvalPermissionTitle(permission), new RegExp(permission));
+  }
+  for (const permission of [undefined, null, '', 'read_only', 'full', 'READ-ONLY', 'read-only ',
+    'toString', '__proto__', 0, true, {}, 'read-only;alert(1)', '<script>']) {
+    assert.equal(isApprovalPermission(permission), false, String(permission));
+    assert.equal(approvalPermissionLabel(permission), '权限未记录', String(permission));
+    assert.equal(approvalPermissionTitle(permission), 'DSH 实际权限未记录', String(permission));
+    if (typeof permission === 'string' && permission) {
+      assert.equal(approvalPermissionLabel(permission).includes(permission), false, permission);
+      assert.equal(approvalPermissionTitle(permission).includes(permission), false, permission);
+    }
+  }
+});
+
+test('approvalBadges renders two distinct compact badges with safe missing fallbacks', () => {
+  assert.deepEqual(approvalBadges('sandbox', 'read-only'), {
+    permission: {
+      text: 'DSH · 仅可查看 · 提权需申请',
+      title: 'DSH 实际权限：受限沙箱 · read-only（仅可查看） / DSH 原生 ask：仅在申请额外权限时交主代理审核，必要时转用户',
+      mode: 'sandbox',
+      permission: 'read-only',
+      unknown: false,
+    },
+    policy: {
+      text: '主代理审批 · 仅审提权 · 模型审查：关',
+      title: '主代理审批策略 sandbox（仅审提权）无模型审查。DSH 原生申请额外权限时交主代理审核，必要时转用户',
+      mode: 'sandbox',
+      unknown: false,
+    },
+  });
+  assert.equal(approvalBadges('strict', 'workspace-write').permission.text,
+    'DSH · 工作区内修改 · 禁止提权');
+  assert.equal(approvalBadges('strict', 'workspace-write').policy.text,
+    '主代理审批 · 仅沙箱 · 模型审查：关');
+  assert.equal(approvalBadges('tiered', 'workspace-write').permission.text,
+    'DSH · 工作区内修改 · 禁止提权');
+  assert.equal(approvalBadges('tiered', 'workspace-write').policy.text,
+    '主代理审批 · 分级审批 · 模型审查：开');
+  assert.equal(approvalBadges('supervised', 'read-only').permission.text,
+    'DSH · 仅可查看 · 禁止提权');
+  assert.equal(approvalBadges('supervised', 'read-only').policy.text,
+    '主代理审批 · 逐次确认 · 模型审查：开');
+
+  const missing = approvalBadges(undefined, undefined);
+  assert.equal(missing.permission.text, 'DSH 权限未记录 · 原生策略未记录');
+  assert.equal(missing.permission.title, 'DSH 实际权限未记录 / DSH 原生 ask/never 未记录');
+  assert.equal(missing.permission.mode, 'unknown');
+  assert.equal(missing.permission.permission, 'unknown');
+  assert.equal(missing.permission.unknown, true);
+  assert.equal(missing.policy.text, '主代理审批 · 审批模式未记录');
+  assert.equal(missing.policy.title, '本轮审批模式未记录，不推断原生策略或模型审查');
+  assert.equal(missing.policy.mode, 'unknown');
+  assert.equal(missing.policy.unknown, true);
+
+  const noPermission = approvalBadges('tiered', null);
+  assert.equal(noPermission.permission.text, 'DSH 权限未记录 · 禁止提权');
+  assert.equal(noPermission.permission.permission, 'unknown');
+  assert.equal(noPermission.permission.unknown, true);
+  assert.equal(noPermission.policy.text, '主代理审批 · 分级审批 · 模型审查：开');
+  const noMode = approvalBadges('full', 'read-only');
+  assert.equal(noMode.permission.text, 'DSH · 仅可查看 · 原生策略未记录');
+  assert.equal(noMode.permission.mode, 'unknown');
+  assert.equal(noMode.policy.text, '主代理审批 · 审批模式未记录');
+  assert.equal(noMode.policy.unknown, true);
+
+  const unsafe = JSON.stringify(approvalBadges('<img src=x onerror=alert(1)>', '<script>alert(1)</script>'));
+  for (const value of ['<img', 'onerror', '<script', 'alert']) {
+    assert.equal(unsafe.includes(value), false, value);
+  }
+});
+
+test('approvalHistory accepts native_ask without fabricating risk and keeps follow-up events', () => {
+  const nativeAt = '2025-02-03T04:05:07.000Z';
+  const events = [
+    entry({id: uuid(7), tool: 'pwsh', stage: 'lead', by: 'lead', outcome: 'pending',
+      updated: nativeAt, event: 'native_ask',
+      command: 'SECRET_NATIVE_COMMAND', args: ['SECRET_NATIVE_ARGS'], reason: 'SECRET_NATIVE_REASON'}),
+    entry({id: uuid(7), tool: 'pwsh', stage: 'user', by: 'user', outcome: 'pending',
+      updated: '2025-02-03T04:05:08.000Z', event: 'escalate'}),
+    entry({id: uuid(7), tool: 'pwsh', stage: 'closed', by: 'user', outcome: 'allowed',
+      updated: '2025-02-03T04:05:09.000Z', event: 'allow'}),
+  ];
+  const result = approvalHistory(events);
+  assert.deepEqual(result, [{
+    tool: 'pwsh',
+    stage: 'closed',
+    outcome: 'allowed',
+    by: 'user',
+    at,
+    updated: '2025-02-03T04:05:09.000Z',
+    steps: [
+      {event: 'native_ask', by: 'lead', updated: nativeAt},
+      {event: 'escalate', by: 'user', updated: '2025-02-03T04:05:08.000Z'},
+      {event: 'allow', by: 'user', updated: '2025-02-03T04:05:09.000Z'},
+    ],
+  }]);
+  assert.equal('risk' in result[0], false);
+  for (const step of result[0].steps) assert.equal('risk' in step, false);
+  const serialized = JSON.stringify(result);
+  for (const secret of [uuid(7), 'SECRET_NATIVE_COMMAND', 'SECRET_NATIVE_ARGS', 'SECRET_NATIVE_REASON',
+    'command', 'args', 'reason']) {
+    assert(!serialized.includes(secret), secret);
+  }
+
+  const denied = approvalHistory([
+    entry({id: uuid(8), tool: 'pwsh', stage: 'lead', by: 'lead', outcome: 'pending', event: 'native_ask'}),
+    entry({id: uuid(8), tool: 'pwsh', stage: 'closed', by: 'lead', outcome: 'rejected', event: 'deny'}),
+  ]);
+  assert.deepEqual(denied[0].steps.map(step => step.event), ['native_ask', 'deny']);
+  assert.equal('risk' in denied[0], false);
+  assert.equal('risk' in denied[0].steps[0], false);
+
+  const pending = approvalHistory([events[0]]);
+  assert.deepEqual(pending, [{
+    tool: 'pwsh', stage: 'lead', outcome: 'pending', by: 'lead', at, updated: nativeAt,
+    steps: [{event: 'native_ask', by: 'lead', updated: nativeAt}],
+  }]);
 });
 
 test('dashboard exposes sanitized approvals in detail/round views and only waiting state in list', async t => {
@@ -342,20 +523,43 @@ test('panel wires approvals into dialogue and list without write actions', () =>
   assert(!/approve/i.test(panel));
 });
 
-test('panel shows the current round sandbox and approval mode beside the detail title', () => {
+test('panel shows DSH permission and lead approval policy as two compact badges beside the detail title', () => {
   const panel = readFileSync(new URL('../web/panel.js', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../web/style.css', import.meta.url), 'utf8');
   const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
   assert.match(panel, /approvalModeLabel/);
   assert.match(panel, /approvalModeTitle/);
-  assert.match(panel, /approval-mode/);
-  assert.match(panel, /\$\('name'\)\.after\(approvalModeBadge\)/);
+  assert.match(panel, /approvalBadges/);
+  assert.match(panel, /approval-mode dsh-mode/);
+  assert.match(panel, /approval-mode policy-mode/);
+  assert.match(panel, /\$\('name'\)\.after\(dshModeBadge,\s*policyModeBadge\)/);
   assert.match(panel, /showApprovalMode\(j\.approval,\s*j\.permission\)/);
-  assert.match(panel, /'read-only'\?'仅可查看'/);
-  assert.match(panel, /'workspace-write'\?'工作区内修改'/);
+  assert.match(panel, /approvalBadges\(mode,permission\)/);
+  assert.match(panel, /node\.textContent=data\.text/);
+  assert.match(panel, /node\.title=data\.title/);
+  assert.doesNotMatch(panel, /permission==='read-only'/);
   assert.match(css, /\.approval-mode\b/);
+  assert.match(css, /\.approval-mode\.dsh-mode\b/);
+  assert.match(css, /\.approval-mode\.policy-mode\b/);
+  assert.match(css, /\.title \.approval-mode\{[^}]*max-width:100%;white-space:normal/);
   assert.doesNotMatch(css, /\.reading[^{]*\.approval-mode[^{]*\{[^}]*display\s*:\s*none/);
   // HTML stays untouched; the badge is created with safe DOM helpers.
   assert.doesNotMatch(html, /approval-mode/);
   assert.doesNotMatch(panel, /innerHTML|insertAdjacentHTML|outerHTML/);
+});
+
+test('panel labels native_ask as a native permission request rather than model review', () => {
+  const panel = readFileSync(new URL('../web/panel.js', import.meta.url), 'utf8');
+  const block = panel.match(/const historyLabels=\{([\s\S]*?)\};/);
+  assert.ok(block, 'historyLabels block');
+  const native = block[1].match(/native_ask:'([^']+)'/);
+  assert.ok(native, 'native_ask label');
+  assert.match(native[1], /原生/);
+  assert.match(native[1], /主代理/);
+  assert.doesNotMatch(native[1], /模型|AI|审查/i);
+  assert.match(panel, /historyLabels\[step\.event\]/);
+  assert.match(panel, /批准本次调用/);
+  assert.match(panel, /拒绝本次调用/);
+  assert.match(panel, /historySteps\(r,\s*mode\)/);
+  assert.match(panel, /step\.event==='start'.*native_ask/);
 });

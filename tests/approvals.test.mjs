@@ -164,3 +164,31 @@ test('medium allow cannot bypass hard stops and malformed verdicts cannot grant'
   assert.deepEqual(q.cli(),[]);
   assert.equal(history(q)[2].event,'blocked');
 });
+
+test('native approval rejects sensitive actions, disallows protocol swaps and expires after transfer',t=>{
+  const q=fixture(t,'sandbox');
+  q.job.permission='read-only';
+  q.job.approvalTimeout=5;
+  const ask=args=>{
+    const id=randomUUID();
+    q.message({type:'native',id,tool:'write',action:JSON.stringify({
+      file_path:'example.txt',sandbox_permissions:'workspace-write',justification:'unit test',...args
+    })});
+    return id;
+  };
+  assert.throws(()=>q.message({type:'start',id:randomUUID(),tool:'write'}));
+  ask({file_path:'.env'});
+  ask({sandbox_permissions:'read-only'});
+  ask({justification:''});
+  assert.equal(q.sent.length,3);
+  const id=ask({});
+  q.cli(id,'escalate');
+  q.poll();
+  assert.equal(q.cli()[0].stage,'user');
+  q.expire();
+  q.poll();
+  assert.equal(q.job.approvals.at(-1).outcome,'expired');
+  assert(q.sent.every(reply=>!reply.allow));
+  assert(!readFileSync(join(q.dir,'approval-history-1.jsonl'),'utf8').includes('example.txt'));
+  assert.throws(()=>q.cli(id,'user-allow'));
+});

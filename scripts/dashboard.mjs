@@ -10,7 +10,7 @@ import {clean, home} from './dsh.mjs';
 import {parentView} from './parent.mjs';
 import {publicActivity} from './activity.mjs';
 import {sanitizeEntry} from './dialogue.mjs';
-import {approvalHistory, sanitizeApprovals, waitingStages} from '../web/approvals.mjs';
+import {leadSnapshot, approvalHistory, sanitizeApprovals, waitingStages} from '../web/approvals.mjs';
 
 const exec = promisify(execFile);
 const port = Number(process.env.DISPATCHER_PORT || 47831);
@@ -86,6 +86,8 @@ function view(j, detail=false) {
     title:field(j.title||id),writable:!!j.base};
   Object.assign(row,parentView(join(root,id)));
   if (detail) {
+    const lead=leadSnapshot(j.lead);
+    if(lead)row.lead=lead;
     if (['read-only','workspace-write'].includes(j.permission)) row.permission=j.permission;
     if (j.preset === 'flash-max') row.preset=j.preset;
     row.usage=usageView(j);
@@ -97,7 +99,7 @@ function view(j, detail=false) {
     row.exitCode=j.exitCode;
     row.reason=field(j.reason);
     if (Number.isSafeInteger(j.reviewTokens) && j.reviewTokens>=0) row.reviewTokens=j.reviewTokens;
-    if (['tiered','supervised','strict'].includes(j.approval)) row.approval=j.approval;
+    if (['sandbox','tiered','supervised','strict'].includes(j.approval)) row.approval=j.approval;
     if (Number.isSafeInteger(j.historyVersion) && j.historyVersion>0) row.historyVersion=j.historyVersion;
     if (Array.isArray(j.approvals)) row.approvals=sanitizeApprovals(j.approvals);
   } else if (Array.isArray(j.approvals)) {

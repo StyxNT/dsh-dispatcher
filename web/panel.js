@@ -1,6 +1,6 @@
 import {setupSplitter} from './splitter.mjs';
 import {phase,group,viewOf,parentOf} from './filter.mjs';
-import {approvalSummary,approvalStatus,APPROVAL_ACTOR_LABELS,APPROVAL_STAGE_LABELS,approvalModeLabel,approvalModeTitle,isApprovalMode} from './approvals.mjs';
+import {approvalSummary,approvalStatus,APPROVAL_ACTOR_LABELS,APPROVAL_STAGE_LABELS,approvalModeLabel,approvalModeTitle,isApprovalMode,approvalBadges,leadLabel} from './approvals.mjs';
 const $=id=>document.getElementById(id);
 const labels={running:'运行中',pending:'待验收',accepted:'已通过',revise:'待返工',
   interrupted:'已中断',cancelled:'已停止',failed:'失败',timeout:'已超时'};
@@ -61,15 +61,20 @@ const storage={
 };
 const stages=[['all','全部','total'],['running','运行中','running'],['pending','待验收','review'],['accepted','已通过','accepted'],['issues','需关注','issue']];
 setupSplitter(document.querySelector('.layout'), $('splitter'));
-const approvalModeBadge=el('span','approval-mode');
-$('name').after(approvalModeBadge);
+const hostLabel=el('span','host-permissions');
+$('meta').after(hostLabel);
+const dshModeBadge=el('span','approval-mode dsh-mode');
+const policyModeBadge=el('span','approval-mode policy-mode');
+$('name').after(dshModeBadge,policyModeBadge);
 function showApprovalMode(mode,permission){
- const sandbox=permission==='read-only'?'仅可查看':permission==='workspace-write'?'工作区内修改':'';
- const known=isApprovalMode(mode);
- approvalModeBadge.textContent=[sandbox,approvalModeLabel(mode)].filter(Boolean).join(" · ");
- approvalModeBadge.title=[sandbox&&'沙箱 '+permission,approvalModeTitle(mode)].filter(Boolean).join(' / ');
- approvalModeBadge.dataset.mode=known?mode:'unknown';
- approvalModeBadge.classList.toggle('unknown',!known);
+ const badges=approvalBadges(mode,permission);
+ for(const [node,data] of [[dshModeBadge,badges.permission],[policyModeBadge,badges.policy]]){
+  node.textContent=data.text;
+  node.title=data.title;
+  node.dataset.mode=data.mode;
+  if(data.permission)node.dataset.permission=data.permission;
+  node.classList.toggle('unknown',data.unknown);
+ }
 }
 function focusReader(active){
  const button=$('focus'), label=active?'退出专注':'专注阅读';
@@ -268,6 +273,8 @@ function fill(j,latest){
   $('project').textContent=(names.get(j.workspaceId)||j.project)+'   /   '+roles[j.role]+(latest.attempt<=1?'   /   第 1 轮':'');
   $('name').textContent=j.title;
   showApprovalMode(j.approval,j.permission);
+  hostLabel.textContent=leadLabel(j.lead);
+  hostLabel.title=j.lead?'派工时上报的宿主权限 · '+Object.values(j.lead).join(' / '):'此轮未上报宿主配置';
   $('parentLink').hidden=!j.parentId;
   $('parentLink').replaceChildren(icon('branch'),el('span','',j.parentTitle||''));
   $('parentLink').title='查看此主任务在全部工作区的派工 · '+(j.parentTitle||'');
@@ -377,16 +384,18 @@ function activityCard(j,activity,previous){
 const historyLabels={
  start:'DSH 开始自动审查',auto_allow:'DSH 建议允许',auto_ask:'DSH 未自动放行，提交复核',
  auto_deny:'DSH 判定高风险，拒绝执行',lead_wait:'等待主代理复核',escalate:'主代理转交用户确认',
+ native_ask:'DSH 原生申请额外权限，交主代理审核',
  blocked:'系统拦截额外沙箱权限申请',unsafe:'申请参数无法安全展示，已拒绝',
  error:'审查或回执校验失败',expired:'审批超时，未放行',cancelled:'请求已取消'
 };
-function historySteps(r){
+function historySteps(r,mode){
  const steps=el('ol','reviewSteps');
  for(const step of r.steps){
    const item=el('li');
    const t=el('time','',time(step.updated));
    t.dateTime=step.updated;t.title=new Date(step.updated).toLocaleString('zh-CN');
    let label=historyLabels[step.event];
+   if(step.event==='start' && (mode==='sandbox' || r.steps.some(s=>s.event==='native_ask')))label='DSH 记录原生权限申请';
    if(['allow','deny'].includes(step.event)){
      label=(step.by==='user'?'用户（主代理代录）':'主代理')+(step.event==='allow'?'批准本次调用':'拒绝本次调用');
    }
@@ -406,7 +415,11 @@ function approvalCard(records,previous,tokens,mode,unavailable){
  const opened=new Map(Array.from(previous?.querySelectorAll('.reviewCall')||[],n=>[n.dataset.index,n.open]));
  const head=el('summary');
  head.append('权限审批',el('span','',(!hasHistory&&summary.total===80?'最近 ':'')+summary.total+' 条'));
- if(isApprovalMode(mode))head.append(el('span','',approvalModeLabel(mode)));
+ if(isApprovalMode(mode)){
+   const tag=el('span','',approvalModeLabel(mode));
+   tag.title=approvalModeTitle(mode);
+   head.append(tag);
+ }
  for(const stage of ['lead','user']){
    const count=summary.waiting[stage];
    if(count)head.append(el('span','approvalWait','等待'+(stage==='lead'?'主代理':'用户')+' '+count+' 项'));
@@ -427,6 +440,7 @@ function approvalCard(records,previous,tokens,mode,unavailable){
    const tool=typeof r.tool==='string'?r.tool:'';
    const name=el('strong','',(Object.hasOwn(tools,tool)?tools[tool]:tool)||'未知工具');
    name.title=tool;
+   if(r.target)name.append(el('span','risk',r.target==='workspace-write'?'申请工作区写入':'申请单次完全访问'));
    const risk={low:'低风险',medium:'中风险',high:'高风险'}[r.risk];
    if(risk)name.append(el('span','risk',risk));
    const state=el('span','approvalState '+(r.outcome||''),r.stage==='closed' ? (APPROVAL_ACTOR_LABELS[r.by]||'')+' · '+approvalStatus(r) : approvalStatus(r));
@@ -436,7 +450,7 @@ function approvalCard(records,previous,tokens,mode,unavailable){
      const call=el('details','reviewCall');
      call.dataset.index=String(i);
      call.open=opened.get(String(i))??(list.length===1 || r.stage==='lead' || r.stage==='user');
-     call.append(row,historySteps(r));
+     call.append(row,historySteps(r,mode));
      rows.append(call);
    }else rows.append(row);
  }
