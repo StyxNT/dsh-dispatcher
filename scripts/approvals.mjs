@@ -2,6 +2,20 @@ import { join } from 'node:path';
 import { appendFileSync, existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { sanitizeText } from './dialogue.mjs';
 
+// Unversioned jobs retain their original execution contract, including on resume.
+export function usesNative(job) {
+  return job.approval==='sandbox' || (job.approvalVersion===2 &&
+    ['tiered','graded','supervised'].includes(job.approval));
+}
+
+const nativeTools=new Set(['write','edit','apply_patch','pwsh','bash']);
+export function validEscalation(permission,tool,args) {
+  const target=args?.sandbox_permissions;
+  return nativeTools.has(tool) && ['read-only','workspace-write'].includes(permission) &&
+    (target==='danger-full-access' || (target==='workspace-write' && permission==='read-only')) &&
+    typeof args.justification==='string' && !!args.justification.trim();
+}
+
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const verbs = {lead:['allow','deny','escalate'],user:['user-allow','user-deny']};
 const pendingFile = (dir,id) => join(dir,'pending-'+id+'.json');
@@ -16,13 +30,14 @@ function remove(path) {
 export function approvalsCommand(dir,job,args) {
   const [id,verb] = args;
   const live = job.status === 'running' && !existsSync(join(dir,'cancel'));
-  const rows = live ? (job.approvals || []).filter(r=>r.outcome === 'pending' &&
+  const rows = live ? (job.approvals || []).filter(r=>r.outcome === 'pending' && r.risk !== 'high' &&
     uuid.test(r.id) && ['lead','user'].includes(r.stage)) : [];
   if (!args.length) return rows.flatMap(row=>{
     try {
       const p = read(pendingFile(dir,row.id));
-      const native=job.approval==='sandbox';
-      if (reviewable(p.action) && (native ? p.native===true : ['low','medium'].includes(p.risk)) && Date.parse(p.expires)>Date.now())
+      const native=!!row.target;
+      const validRisk=['low','medium'].includes(p.risk);
+      if (reviewable(p.action) && (native ? p.native===true : validRisk) && Date.parse(p.expires)>Date.now())
         return [{...row,...(native?{native:true,cwd:job.cwd,permission:job.permission}:{risk:p.risk}),action:p.action,expires:p.expires}];
     } catch { /* already resolved */ }
     return [];
@@ -37,17 +52,25 @@ export function approvalsCommand(dir,job,args) {
 
 // Only metadata enters state and round history. An exact action, when safe
 // to display, is visible via the local CLI only while awaiting a decision.
-function reviewable(action) {
+export function reviewable(action) {
   if (typeof action !== 'string' || !action || action.length>4096 ||
       /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\.env\b|\.ssh\b|credential|private.key|authorization|password|secret|token|api[_-]?key|cookie|bearer\b/i.test(action)) return false;
   try {
-    const args = JSON.parse(action);
+    const args = JSON.parse(action,(key,value)=>{
+      // Check decoded strings too. JSON escapes can hide terminal controls.
+      const unsafe=/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
+      if(unsafe.test(key)||(typeof value==='string' && unsafe.test(value)))throw Error('Unsafe control');
+      return value;
+    });
     return args && typeof args === 'object' && !Array.isArray(args) &&
       JSON.stringify(args) === action && sanitizeText(action) === action;
   } catch { return false; }
 }
 
 export function createApprovals({dir,job,publish,send,cancelled,now=Date.now}) {
+  const modelBridge = usesNative(job) && job.approval!=='sandbox';
+  const graded = modelBridge && job.approval==='graded';
+  const seen = new Set(job.approvals.map(row=>row.id));
   const live = new Map();
   const stamp = () => new Date(now()).toISOString();
   // The short status list is a cache. Preserve every transition separately per
@@ -74,9 +97,11 @@ export function createApprovals({dir,job,publish,send,cancelled,now=Date.now}) {
     if (!uuid.test(m?.id)) throw Error('Invalid approval identifier');
     const {id} = m;
     const native=job.approval==='sandbox';
+    if(job.approval==='strict')throw Error('No approval channel in strict mode');
     if(m.type!=='withdraw' && (m.type==='native')!==native)throw Error('Approval channel mismatch');
     if (m.type === 'start' || m.type==='native') {
-      if (job.approvals.some(r=>r.id===id) || live.size>=80) throw Error('Invalid approval start');
+      if (seen.has(id) || live.size>=80) throw Error('Invalid approval start');
+      seen.add(id);
       const row = {id,tool:/^[a-zA-Z][\w.-]{0,63}$/.test(m.tool)?m.tool:'tool',
         stage:'auto',by:'auto',outcome:'pending',at:stamp(),updated:stamp()};
       if (job.approvals.length>=80)
@@ -88,6 +113,22 @@ export function createApprovals({dir,job,publish,send,cancelled,now=Date.now}) {
         Object.assign(row,{stage:'lead',by:'lead'});
         if(cancelled())return close(row,'cancelled','system');
         return waitForLead(call,m);
+      }
+      if (modelBridge) {
+        if (m.target!==undefined) {
+          if (!reviewable(m.action)) return close(row,'rejected','system',true,'unsafe');
+          const args=JSON.parse(m.action);
+          if (m.target!==args.sandbox_permissions || !validEscalation(job.permission,row.tool,args))
+            return close(row,'rejected','system',true,'blocked');
+          row.target=m.target;
+          call.action=m.action;
+        } else if (graded) {
+          if (!reviewable(m.action) || JSON.parse(m.action).sandbox_permissions!=null)
+            return close(row,'rejected','system',true,'unsafe');
+          call.action=m.action;
+        } else if (job.approval==='tiered') {
+          return close(row,'rejected','system',true,'blocked');
+        }
       }
       record(row,'start');
       publish();
@@ -106,10 +147,16 @@ export function createApprovals({dir,job,publish,send,cancelled,now=Date.now}) {
     if (!['low','medium','high'].includes(m.risk) || typeof m.hard !== 'boolean')
       return close(row,'error','system');
     row.risk=m.risk;
-    if (m.risk==='high') return close(row,'rejected','auto',true,'auto_deny');
+    if (m.risk==='high')
+      return close(row,'rejected','auto',true,'auto_deny');
     if (!['allow','deny'].includes(m.decision) || (m.risk==='low' && m.decision!=='allow'))
       return close(row,'error','system');
-    if (!m.hard && job.approval==='tiered' && m.decision==='allow')
+    if (modelBridge) {
+      if (!reviewable(m.action)) return close(row,'rejected','system',true,'unsafe');
+      if (call.action!==undefined ? call.action!==m.action : JSON.parse(m.action).sandbox_permissions!=null)
+        return close(row,'rejected','system',true,'blocked');
+    }
+    if (!m.hard && (job.approval==='tiered'||graded) && m.decision==='allow' && row.target!=='danger-full-access')
       return close(row,'allowed','auto',true,'auto_allow');
     row.updated=stamp();
     record(row,m.decision==='allow'?'auto_allow':'auto_ask');
@@ -118,12 +165,11 @@ export function createApprovals({dir,job,publish,send,cancelled,now=Date.now}) {
   }
   function waitForLead(call,m){
     const {row}=call, {id}=row;
-    const native=job.approval==='sandbox';
+    const native=job.approval==='sandbox' || !!row.target;
     if (!reviewable(m.action)) return close(row,'rejected','system',true,'unsafe');
     if(native){
       const args=JSON.parse(m.action);
-      if(!['workspace-write','danger-full-access'].includes(args.sandbox_permissions) ||
-         args.sandbox_permissions===job.permission || typeof args.justification!=='string' || !args.justification.trim())
+      if(!validEscalation(job.permission,row.tool,args))
         return close(row,'rejected','system',true,'blocked');
       row.target=args.sandbox_permissions;
     }

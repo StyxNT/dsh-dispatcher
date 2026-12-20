@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, dirname } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { createApprovals } from './approvals.mjs';
+import { createApprovals, usesNative } from './approvals.mjs';
 import { createTracker } from './events.mjs';
 
 export const home = process.env.DISPATCHER_HOME || (process.platform === 'win32'
@@ -37,6 +37,10 @@ export function runtime() {
 
 const headless = ['headless', '--patch', fileURLToPath(new URL('./flash-max.yml', import.meta.url))];
 
+export function defaultApproval(rt) {
+  return rt.source==='desktop'?'tiered':'strict';
+}
+
 export function doctor(rt) {
   function probe(args) {
     const p = spawnSync(rt.bin, [...rt.args, ...args], {
@@ -51,7 +55,7 @@ export function doctor(rt) {
     if (!help.includes(flag)) throw Error('Headless missing ' + flag);
   }
   return { source: rt.source, version, headless: true,
-    defaultApproval: rt.source==='desktop'?'sandbox':'strict',
+    defaultApproval: defaultApproval(rt),
     pinnedReviewVersion: '0.3.0-rc.4' };
 }
 
@@ -64,9 +68,11 @@ export function clean(text) {
 // Keep the worker's local transcript separate from status and tool metadata.
 export async function execute(rt, job, prompt, publish, cancelled, activity) {
   const track = createTracker(job);
-  const native=job.approval==='sandbox';
+  const native=usesNative(job);
   const review=job.approval!=='strict';
-  if(!['sandbox','tiered','supervised','strict'].includes(job.approval) ||
+  if((job.approvalVersion!==undefined && job.approvalVersion!==2) ||
+     (job.approval==='graded' && job.approvalVersion!==2) ||
+     !['sandbox','tiered','graded','supervised','strict'].includes(job.approval) ||
      job.permission!==(job.base?'workspace-write':'read-only'))throw Error('Invalid dispatcher permissions');
   const dir = join(home,'tasks',job.id);
   const flags = [...headless];
@@ -82,7 +88,7 @@ export async function execute(rt, job, prompt, publish, cancelled, activity) {
   if (job.session) args.push('--session-id', job.session);
   args.push('-');
   const proc = spawn(rt.bin, args, {
-    env: {...rt.env,DISPATCH_REVIEW_ALL:job.approval==='supervised'?'1':'0'},
+    env: {...rt.env,DISPATCH_BRIDGE:native?job.approval:'',DISPATCH_REVIEW_ALL:job.approval==='supervised'?'1':'0'},
     cwd: job.cwd, windowsHide: true, shell: false,
     stdio: review ? ['pipe','pipe','pipe','ipc'] : ['pipe','pipe','pipe']
   });
@@ -123,7 +129,7 @@ export async function execute(rt, job, prompt, publish, cancelled, activity) {
       if (stop) return;
       try {
         if (!ready) {
-          if (m?.type !== 'ready'||(native && m.bridge!=='native')) return failReview();
+          if (m?.type !== 'ready'||(native && (m.bridge!=='native' || m.mode!==job.approval))) return failReview();
           ready = true;
           clearTimeout(startup);
           proc.stdin.end(prompt,'utf8');

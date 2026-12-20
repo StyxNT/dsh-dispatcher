@@ -8,7 +8,7 @@ if (args.includes('--help')) { console.log('--json --session-id --permission-mod
 const native=args[args.indexOf('--approval-policy')+1]==='ask';
 if (process.send) {
   if (process.env.TEST_NO_PLUGIN) process.exit(1);
-  process.send({type:'ready',bridge:native?'native':'model'});
+  process.send({type:'ready',bridge:native?'native':'model',mode:process.env.TEST_BAD_MODE?'sandbox':process.env.DISPATCH_BRIDGE});
 }
 const fullPrompt = readFileSync(0,'utf8');
 assert.ok(fullPrompt.startsWith('You are a DSH worker supervised by the lead agent. '));
@@ -20,7 +20,7 @@ assert.ok(args.includes('--patch'));
 const overlay=readFileSync(value('--patch'),'utf8');
 assert.match(overlay,/model: deepseek-flash\s+reasoningEffort: max\s*(?:$|- insert:)/);
 assert.match(overlay,/provider: deepseek-account/);
-assert.equal(value('--approval-policy'),prompt.includes('native-test')?'ask':'never');
+assert.equal(value('--approval-policy'),process.env.DISPATCH_BRIDGE?'ask':'never');
 assert(!process.env.DISPATCHER_LEAD);
 assert.equal(args.at(-1),'-');
 assert(!process.env.GH_TOKEN);
@@ -33,7 +33,7 @@ send({type:'status',phase:'step_start'});
 send({type:'thinking',text:'fixture block password=hidden-test'});
 send({type:'text',text:'checking fixture'});
 send({type:'tool_call',tool:'read',callId:'one',input:{file_path:'a.txt',other:'private intermediate'}});
-if(native){
+if(native && process.env.DISPATCH_BRIDGE==='sandbox'){
   assert.match(overlay,/native-plugin\.mjs/);
   assert.doesNotMatch(overlay,/review-plugin\.mjs/);
   const request=crypto.randomUUID();
@@ -42,14 +42,31 @@ if(native){
   })});
   const answer=await new Promise(resolve=>process.once('message',resolve));
   assert.deepEqual(answer,{type:'decision',id:request,allow:!prompt.includes('deny')});
+}else if(process.env.DISPATCH_BRIDGE==='graded'){
+  assert.equal(native,true);
+  const request=crypto.randomUUID();
+  const action=JSON.stringify({file_path:'a.txt'});
+  process.send({type:'start',id:request,tool:'read',action});
+  process.send({type:'verdict',id:request,action,risk:'high',decision:'deny',hard:false,tokens:100});
+  const answer=await new Promise(resolve=>process.once('message',resolve));
+  assert.deepEqual(answer,{type:'decision',id:request,allow:false});
 }else if (process.send) {
   assert.match(overlay,/dispatcher-review/);
   assert.equal(value('--permission-mode'),'read-only');
   const request=crypto.randomUUID();
-  process.send({type:'start',id:request,tool:'read'});
-  const manual=prompt.includes('manual');
-  process.send({type:'verdict',id:request,risk:manual||prompt.includes('medium')?'medium':'low',
-    decision:manual?'deny':'allow',tokens:300,hard:false,action:manual?'{"file_path":"mock.txt"}':undefined});
+  if(!native) {
+    assert.match(overlay,/review-plugin\.mjs/);
+    assert.match(fullPrompt,/Never weaken checks or request broader access/);
+    process.send({type:'start',id:request,tool:'read'});
+    process.send({type:'verdict',id:request,risk:'low',decision:'allow',tokens:300,hard:false});
+  }else{
+    const target='workspace-write';
+    const action=JSON.stringify({file_path:'mock.txt',sandbox_permissions:target,justification:'test write'});
+    process.send({type:'start',id:request,tool:'write',target,action});
+    const manual=prompt.includes('manual');
+    process.send({type:'verdict',id:request,risk:manual||prompt.includes('medium')?'medium':'low',
+      decision:manual?'deny':'allow',tokens:300,hard:false,action});
+  }
   const answer = await new Promise(resolve=>process.once('message',resolve));
   assert.deepEqual(answer,{type:'decision',id:request,allow:true});
 }

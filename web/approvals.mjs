@@ -3,6 +3,7 @@
 // details (commands, arguments, reasons, paths) are deliberately discarded.
 
 export const MAX_APPROVALS = 80;
+export const APPROVAL_VERSION = 2;
 
 export const APPROVAL_STAGES = Object.freeze(['auto', 'lead', 'user', 'closed']);
 export const APPROVAL_OUTCOMES = Object.freeze([
@@ -30,7 +31,7 @@ export const APPROVAL_PERMISSION_LABELS = Object.freeze({
 });
 export const APPROVAL_PERMISSION_MISSING = '权限未记录';
 export const APPROVAL_MODE_LABELS = Object.freeze({
-  sandbox: '仅审提权',
+  sandbox: '仅审提权（旧版）', graded: '逐次分级',
   tiered: '分级审批', supervised: '逐次确认', strict: '仅沙箱',
 });
 export const APPROVAL_MODE_MISSING = '审批模式未记录';
@@ -39,19 +40,16 @@ export const APPROVAL_NATIVE_LABELS = Object.freeze({
 });
 export const APPROVAL_NATIVE_MISSING = '原生策略未记录';
 export const APPROVAL_REVIEW_LABELS = Object.freeze({
-  on: '模型审查：开', off: '模型审查：关',
+  escalation: 'DSH 自动审查 · 仅提权',
+  every: 'DSH 自动审查 · 每次调用',
+  off: 'DSH 自动审查 · 关闭',
+  legacy: 'DSH 自动审查 · 每次调用',
 });
-export const APPROVAL_REVIEW_MISSING = '模型审查未记录';
+export const APPROVAL_REVIEW_MISSING = 'DSH 自动审查未记录';
 
 const APPROVAL_NATIVE_TITLES = Object.freeze({
   ask: 'DSH 原生 ask：仅在申请额外权限时交主代理审核，必要时转用户',
   never: 'DSH 原生 never：不弹出原生提权询问',
-});
-const APPROVAL_MODE_TITLES = Object.freeze({
-  sandbox: '主代理审批策略 sandbox（仅审提权）无模型审查。DSH 原生申请额外权限时交主代理审核，必要时转用户',
-  strict: '主代理审批策略 strict（仅沙箱）无模型审查，不转交主代理或用户',
-  tiered: '主代理审批策略 tiered（分级审批）模型分级审查开启，可转主代理复核或转用户',
-  supervised: '主代理审批策略 supervised（逐次确认）模型审查开启，主代理逐次确认',
 });
 
 export function isApprovalPermission(permission) {
@@ -72,60 +70,126 @@ export function isApprovalMode(mode) {
   return typeof mode === 'string' && Object.hasOwn(APPROVAL_MODE_LABELS, mode);
 }
 
-export function approvalModeLabel(mode) {
-  return isApprovalMode(mode) ? APPROVAL_MODE_LABELS[mode] : APPROVAL_MODE_MISSING;
+export function isLegacyApproval(mode, approvalVersion) {
+  return (mode === 'tiered' || mode === 'supervised') && approvalVersion !== APPROVAL_VERSION;
 }
 
-export function approvalModeTitle(mode) {
-  return isApprovalMode(mode) ? APPROVAL_MODE_TITLES[mode] : '本轮审批模式未记录，不推断原生策略或模型审查';
+export function approvalModeLabel(mode, approvalVersion) {
+  if (!isApprovalMode(mode)) return APPROVAL_MODE_MISSING;
+  const label = APPROVAL_MODE_LABELS[mode];
+  return isLegacyApproval(mode, approvalVersion) ? label + '（旧版）' : label;
 }
 
-export function approvalNativePolicy(mode) {
+export function approvalModeTitle(mode, approvalVersion) {
+  if (!isApprovalMode(mode)) return '本轮审批模式未记录，不推断沙箱、原生策略或 DSH 自动审查范围';
+  if (isLegacyApproval(mode, approvalVersion)) {
+    return mode === 'tiered'
+      ? '调度器审批策略 tiered（分级审批，旧版）：受限沙箱 + 禁止提权（无原生 ask）；每次工具经 DSH AI 逐次审查，低风险与明确允许的中风险自动放行，未放行的中风险交主代理，高风险、提权或异常拦截'
+      : '调度器审批策略 supervised（逐次确认，旧版）：受限沙箱 + 禁止提权（无原生 ask）；每次工具经 DSH AI 逐次审查并交主代理逐次确认，高风险、提权或异常拦截';
+  }
+  if (mode === 'graded') return '调度器策略 graded（逐次分级）。' + approvalReviewTitle(mode, approvalVersion);
+  if (mode === 'sandbox') return '调度器审批策略 sandbox（仅审提权，限历史任务）：受限沙箱 + 原生 ask，无 DSH AI 自动审查；仅原生提权申请交主代理审核，必要时转用户';
+  if (mode === 'strict') return '调度器审批策略 strict（仅沙箱）：受限沙箱 + 原生 never，禁止提权且无 DSH AI 自动审查，不转交主代理或用户';
+  if (mode === 'tiered') return '调度器审批策略 tiered（分级审批，默认）：受限沙箱 + 原生 ask；仅原生提权请求触发 DSH AI 审查，普通工具不审；低/中风险允许可单次授权，完全访问及未放行的中风险交主代理，高风险或异常拦截';
+  return '调度器审批策略 supervised（逐次确认）：受限沙箱 + 原生 ask；每次工具调用（含原生提权）均经 DSH AI 审查并交主代理逐次确认，高风险或异常拦截';
+}
+
+export function approvalNativePolicy(mode, approvalVersion) {
   if (!isApprovalMode(mode)) return null;
-  return mode === 'sandbox' ? 'ask' : 'never';
+  if (mode === 'sandbox') return 'ask';
+  if (mode === 'strict') return 'never';
+  return approvalVersion === APPROVAL_VERSION ? 'ask' : 'never';
 }
 
-export function approvalNativeLabel(mode) {
-  const policy = approvalNativePolicy(mode);
+export function approvalNativeLabel(mode, approvalVersion) {
+  const policy = approvalNativePolicy(mode, approvalVersion);
   return policy ? APPROVAL_NATIVE_LABELS[policy] : APPROVAL_NATIVE_MISSING;
 }
 
-export function approvalNativeTitle(mode) {
-  const policy = approvalNativePolicy(mode);
-  return policy ? APPROVAL_NATIVE_TITLES[policy] : 'DSH 原生 ask/never 未记录';
+export function approvalNativeTitle(mode, approvalVersion) {
+  const policy = approvalNativePolicy(mode, approvalVersion);
+  if (!policy) return 'DSH 原生 ask/never 未记录';
+  if (policy === 'never') {
+    return isLegacyApproval(mode, approvalVersion)
+      ? 'DSH 原生 never（旧版）：禁止提权，不弹出原生提权询问'
+      : APPROVAL_NATIVE_TITLES.never;
+  }
+  if (mode === 'sandbox') return APPROVAL_NATIVE_TITLES.ask;
+  return 'DSH 原生 ask：受限沙箱仅在申请额外权限时弹出原生提权申请，由 DSH AI 与调度器策略处理';
 }
 
-export function approvalModelReview(mode) {
+export function approvalReviewScope(mode, approvalVersion) {
   if (!isApprovalMode(mode)) return null;
-  return mode === 'tiered' || mode === 'supervised';
+  if (isLegacyApproval(mode, approvalVersion)) return 'legacy';
+  if (mode === 'sandbox' || mode === 'strict') return 'off';
+  return mode === 'tiered' ? 'escalation' : 'every';
 }
 
-export function approvalModelReviewLabel(mode) {
-  const review = approvalModelReview(mode);
-  if (review === null) return APPROVAL_REVIEW_MISSING;
-  return review ? APPROVAL_REVIEW_LABELS.on : APPROVAL_REVIEW_LABELS.off;
+export function approvalModelReview(mode, approvalVersion) {
+  const scope = approvalReviewScope(mode, approvalVersion);
+  if (scope === null) return null;
+  return scope !== 'off';
 }
 
-export function approvalBadges(mode, permission) {
+export function approvalModelReviewLabel(mode, approvalVersion) {
+  const scope = approvalReviewScope(mode, approvalVersion);
+  return scope ? APPROVAL_REVIEW_LABELS[scope] : APPROVAL_REVIEW_MISSING;
+}
+
+export function approvalReviewTitle(mode, approvalVersion) {
+  const scope = approvalReviewScope(mode, approvalVersion);
+  if (scope === null) return APPROVAL_REVIEW_MISSING;
+  if (scope === 'off') {
+    return mode === 'strict'
+      ? 'DSH 自动审查：关；禁止提权且不转交主代理或用户'
+      : 'DSH 自动审查：关；普通工具不审，仅原生提权申请交主代理审核，必要时转用户';
+  }
+  if (scope === 'legacy') {
+    return mode === 'tiered'
+      ? 'DSH 自动审查（旧版）：每次工具调用逐次 AI 审查；禁止提权。低风险与明确允许的中风险自动放行，未放行中风险交主代理，高风险或异常拦截'
+      : 'DSH 自动审查（旧版）：每次工具调用逐次 AI 审查并交主代理逐次确认；禁止提权，高风险或异常拦截';
+  }
+  if (mode === 'graded') return 'DSH 逐次审查。低、中风险且明确允许时自动通过。未放行的中风险和低、中风险的单次完全访问交主代理复核。高风险或异常拦截。';
+  if (scope === 'escalation') {
+    return 'DSH 自动审查范围：仅原生提权请求触发 AI 审查，普通工具不审；低/中风险允许可单次授权，完全访问及未放行的中风险交主代理，高风险或异常拦截';
+  }
+  return 'DSH 自动审查范围：每次工具调用（含原生提权）均经 DSH AI 审查并交主代理逐次确认，高风险或异常拦截';
+}
+
+export function approvalBadges(mode, permission, approvalVersion) {
   const knownMode = isApprovalMode(mode);
   const knownPermission = isApprovalPermission(permission);
-  const nativeLabel = approvalNativeLabel(mode);
-  const permissionText = knownPermission
-    ? ['DSH', APPROVAL_PERMISSION_LABELS[permission], nativeLabel].join(' · ')
-    : ['DSH 权限未记录', nativeLabel].join(' · ');
-  const policyParts = ['主代理审批', approvalModeLabel(mode)];
-  if (knownMode) policyParts.push(approvalModelReviewLabel(mode));
+  const nativeLabel = approvalNativeLabel(mode, approvalVersion);
+  const permissionText = [
+    'DSH 沙箱',
+    knownPermission ? APPROVAL_PERMISSION_LABELS[permission] : '权限未记录',
+    nativeLabel,
+  ].join(' · ');
+  const policyText = [
+    '调度器策略',
+    knownMode ? approvalModeLabel(mode, approvalVersion) : APPROVAL_MODE_MISSING,
+  ].join(' · ');
   return {
     permission: {
       text: permissionText,
-      title: [approvalPermissionTitle(permission), approvalNativeTitle(mode)].join(' / '),
+      title: [
+        approvalPermissionTitle(permission),
+        approvalNativeTitle(mode, approvalVersion),
+        approvalReviewTitle(mode, approvalVersion),
+      ].join(' / '),
       mode: knownMode ? mode : 'unknown',
       permission: knownPermission ? permission : 'unknown',
       unknown: !knownMode || !knownPermission,
     },
+    review: {
+      text: approvalModelReviewLabel(mode, approvalVersion),
+      title: approvalReviewTitle(mode, approvalVersion),
+      mode: knownMode ? mode : 'unknown',
+      unknown: !knownMode,
+    },
     policy: {
-      text: policyParts.join(' · '),
-      title: approvalModeTitle(mode),
+      text: policyText,
+      title: approvalModeTitle(mode, approvalVersion),
       mode: knownMode ? mode : 'unknown',
       unknown: !knownMode,
     },
@@ -214,6 +278,7 @@ export function approvalHistory(events) {
     group.last = entry;
     const step = { event: raw.event, by: entry.by, updated: entry.updated };
     if (entry.risk !== undefined) step.risk = entry.risk;
+    if (entry.target !== undefined) step.target = entry.target;
     group.steps.push(step);
   }
   return order.map(group => ({ ...group.last, steps: group.steps }));
@@ -232,14 +297,16 @@ export function waitingStages(approvals) {
 
 export function approvalSummary(approvals) {
   const list = Array.isArray(approvals) ? approvals : [];
+  let highDenied = 0;
   const by = {auto: 0, lead: 0, user: 0, system: 0};
   const waiting = {lead: 0, user: 0};
   for (const entry of list) {
+    if (entry?.risk === 'high' && entry.by === 'auto' && entry.outcome === 'rejected') highDenied++;
     if (entry && has(by, entry.by)) by[entry.by]++;
     if (entry && entry.outcome === 'pending' &&
         (entry.stage === 'lead' || entry.stage === 'user')) waiting[entry.stage]++;
   }
-  return {total: list.length, by, waiting};
+  return {total: list.length, by, waiting, highDenied};
 }
 
 export function approvalStatus(approval) {

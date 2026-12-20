@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {installBridge} from '../scripts/native-plugin.mjs';
 import {leadSnapshot,leadLabel,approvalHistory} from '../web/approvals.mjs';
 
-function fixture(ask=async()=>true){
+function fixture(ask=async()=>true,mode='sandbox'){
   const handlers={}, forwarded=[], controller=new AbortController();
   const agent={session:{mode:'read-only',policy:'ask'}};
   const request={agent,signal:controller.signal,toolName:'write',callId:'a',reason:'escalate sandbox to workspace-write: sample'};
@@ -12,7 +12,7 @@ function fixture(ask=async()=>true){
   const ctx={on:(k,v)=>{handlers[k]=v;},tools:{guard:g=>{handlers.guard=g;}},
     workingDirectory:{ensure:async()=>process.cwd()},
     permissionPresets:{permissionState:s=>({sandbox:s.mode})},approval:{overrideOf:s=>s.policy}};
-  installBridge(ctx,'read-only',async m=>{forwarded.push(m);return ask(m);});
+  installBridge(ctx,'read-only',async m=>{forwarded.push(m);return ask(m);},mode);
   const run=(overrides={},body=()=>handlers['approval/request']({...request,...overrides}))=>handlers['tools/execute'](exec,body);
   return {run,exec,controller,ctx,request,forwarded,handlers};
 }
@@ -72,4 +72,66 @@ test('host badge and escalation history accept only known fields',()=>{
   const row={at,updated:at,id:crypto.randomUUID(),event:'native_ask',tool:'write',stage:'lead',by:'lead',outcome:'pending'};
   assert.equal(approvalHistory([{...row,target:'danger-full-access'}])[0].target,'danger-full-access');
   assert.equal(approvalHistory([{...row,target:'arbitrary'}])[0].target,undefined);
+});
+
+
+test('tiered never reviews ordinary tools and reviews only one bound escalation',async()=>{
+  const q=fixture(async()=>true,'tiered');
+  assert.equal(q.handlers['tools/pre-execute'],undefined);
+  const plain={...q.exec,name:'read',arguments:{file_path:'example.txt'}};
+  assert.equal(q.handlers.guard(plain),undefined);
+  assert.equal(await q.handlers['tools/execute'](plain,async()=>42),42);
+  assert.equal(q.forwarded.length,0);
+  assert.equal(await q.run(),'allowed-once');
+  assert.equal(q.forwarded.length,1);
+  assert.equal(q.forwarded[0].target,'workspace-write');
+  assert.equal(q.forwarded[0].type,'start');
+});
+
+test('supervised reviews ordinary calls and native escalations exactly once each',async()=>{
+  const q=fixture(async()=>true,'supervised');
+  const gate=q.handlers['tools/pre-execute'];
+  const next=async()=>({kind:'allow'});
+  const ordinary={...q.exec,name:'read',arguments:{file_path:'example.txt'}};
+  assert.equal((await gate(ordinary,next)).kind,'allow');
+  assert.equal(q.handlers.guard(ordinary),undefined);
+  assert.ok(q.handlers.guard(ordinary));
+  assert.equal(q.forwarded.length,1);
+  assert.equal(q.forwarded[0].target,undefined);
+  assert.equal((await gate(q.exec,next)).kind,'allow');
+  assert.equal(q.handlers.guard(q.exec),undefined);
+  assert.equal(q.forwarded.length,1);
+  assert.equal(await q.run(),'allowed-once');
+  assert.equal(q.forwarded.length,2);
+  assert.equal(q.forwarded[1].target,'workspace-write');
+  assert.equal((await gate({...q.exec,name:'read'},next)).kind,'deny');
+  assert.equal((await gate({...q.exec,arguments:{...q.exec.arguments,sandbox_permissions:'read-only'}},next)).kind,'deny');
+  assert.equal((await gate(ordinary,next)).kind,'allow');
+  ordinary.arguments.file_path='changed';
+  assert.ok(q.handlers.guard(ordinary));
+});
+
+test('supervised cannot proceed when a regular tool is refused',async()=>{
+  const q=fixture(async()=>false,'supervised');
+  const read={...q.exec,name:'read',arguments:{file_path:'example.txt'}};
+  const outcome=await q.handlers['tools/pre-execute'](read,()=>assert.fail('refused'));
+  assert.equal(outcome.kind,'deny');
+  assert.ok(q.handlers.guard(read));
+});
+
+
+test('graded invokes its reviewer once per ordinary or escalating tool',async()=>{
+  const q=fixture(async()=>true,'graded');
+  const gate=q.handlers['tools/pre-execute'];
+  const next=async()=>({kind:'allow'});
+  const read={...q.exec,name:'read',arguments:{file_path:'example.txt'}};
+  assert.equal((await gate(read,next)).kind,'allow');
+  assert.equal(q.handlers.guard(read),undefined);
+  assert.equal(q.forwarded[0].action,JSON.stringify(read.arguments));
+  assert.equal((await gate(q.exec,next)).kind,'allow');
+  assert.equal(q.handlers.guard(q.exec),undefined);
+  assert.equal(q.forwarded.length,1);
+  assert.equal(await q.run(),'allowed-once');
+  assert.equal(q.forwarded.length,2);
+  assert.equal(q.forwarded[1].target,'workspace-write');
 });

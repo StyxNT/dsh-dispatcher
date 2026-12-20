@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {defaultApproval} from '../scripts/dsh.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -271,6 +272,7 @@ test('tiered IPC starts before assignment, preserves sandbox and resets on resum
   assert.equal(again.approvals[0].outcome,'allowed');
   assert.deepEqual(call('pending','tier'),[]);
   assert.equal(again.approval,'tiered');
+  assert.equal(again.approvalVersion,2);
   assert.equal(again.reviewTokens,300);
   assert.equal(again.approvals.length,1);
   assert.notEqual(again.approvals[0].id,result.approvals[0].id);
@@ -295,7 +297,10 @@ test('live CLI holds the same invocation across lead and user decisions',async t
     assert.fail('not pending: '+stage);
   }
   const req=await pending('lead');
-  assert.equal(req.action,'{"file_path":"mock.txt"}');
+  assert.equal(JSON.parse(req.action).file_path,'mock.txt');
+  assert.equal(req.native,true);
+  assert.equal(req.target,'workspace-write');
+  assert.equal(req.risk,'medium');
   assert(!JSON.stringify(call('status','live')).includes('mock.txt'));
   const decide=v=>spawnSync(process.execPath,[cli,'decide','live',req.id,v],{env,encoding:'utf8'}).status;
   assert.equal(decide('user-allow'),1);
@@ -309,4 +314,26 @@ test('live CLI holds the same invocation across lead and user decisions',async t
   assert.equal(job.approvals[0].by,'user');
   assert.equal(job.tools,1);
   assert.deepEqual(call('pending','live'),[]);
+});
+
+
+test('desktop defaults to tiered and unversioned jobs resume without gaining native escalation',t=>{
+  assert.equal(defaultApproval({source:'desktop'}),'tiered');
+  assert.equal(defaultApproval({source:'cli'}),'strict');
+  const {call,task,env}=fixture(t);
+  const first=call('run','prior',task('test',{approval:'tiered'}));
+  assert.equal(first.approvalVersion,2);
+  const file=join(env.DISPATCHER_HOME,'tasks','prior','state.json');
+  delete first.approvalVersion;
+  writeFileSync(file,JSON.stringify(first));
+  const old=call('resume','prior','test');
+  assert.equal(old.approvalVersion,undefined);
+  assert.equal(old.approval,'tiered');
+  assert.equal(old.approvals[0].tool,'read');
+  assert.equal(old.approvals[0].target,undefined);
+  env.TEST_BAD_MODE='1';
+  const fail=call('run','bad-bridge',task('test',{approval:'tiered'}),false);
+  assert.equal(fail.status,'failed');
+  assert.equal(fail.tools,0);
+  assert.equal(fail.session,undefined);
 });

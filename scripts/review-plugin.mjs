@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 export const name = 'dispatcher-review';
 export const inject = ['llm','permissionPresets','tools','workingDirectory','approval','sessions'];
 
-async function reviewer(ctx) {
+export async function reviewer(ctx) {
   const base = join(process.resourcesPath,'app.asar','dsh','node_modules','@deepseek-ai');
   const pkg = 'dsh-experimental-auto-review';
   const meta = JSON.parse(readFileSync(join(base,pkg,'package.json'),'utf8'));
@@ -68,6 +68,7 @@ async function reviewer(ctx) {
   };
 }
 
+// Only legacy model-reviewed jobs resume with native escalation disabled.
 export async function apply(ctx) {
   if (!process.send || !process.connected) throw Error('Dispatcher IPC required');
   const classify = await reviewer(ctx);

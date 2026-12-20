@@ -99,7 +99,8 @@ function view(j, detail=false) {
     row.exitCode=j.exitCode;
     row.reason=field(j.reason);
     if (Number.isSafeInteger(j.reviewTokens) && j.reviewTokens>=0) row.reviewTokens=j.reviewTokens;
-    if (['sandbox','tiered','supervised','strict'].includes(j.approval)) row.approval=j.approval;
+    if (j.approvalVersion===2) row.approvalVersion=2;
+    if (['sandbox','tiered','graded','supervised','strict'].includes(j.approval)) row.approval=j.approval;
     if (Number.isSafeInteger(j.historyVersion) && j.historyVersion>0) row.historyVersion=j.historyVersion;
     if (Array.isArray(j.approvals)) row.approvals=sanitizeApprovals(j.approvals);
   } else if (Array.isArray(j.approvals)) {

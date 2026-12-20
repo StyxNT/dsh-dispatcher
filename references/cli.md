@@ -73,12 +73,14 @@ $batch.events
 
 | `approval` | DSH 原生策略 | 额外模型审查 | 主代理参与方式 |
 | --- | --- | --- | --- |
-| `sandbox`，桌面默认 | `ask` | 无 | 原生单次提权申请交主代理，必要时转用户 |
-| `strict`，独立 CLI 默认 | `never` | 无 | 不转交 |
-| `tiered` | `never` | 有 | 低风险和明确建议允许的中风险自动通过，中风险未放行时复核 |
-| `supervised` | `never` | 有 | 逐次复核可审的低、中风险调用 |
+| `tiered`，桌面默认 | `ask` | 仅原生提权 | 只读升工作区写入且低、中风险明确允许时自动放行。未放行的中风险和单次完全访问交主代理 |
+| `strict`，独立 CLI 默认 | `never` | 无 | 禁止提权，不转交 |
+| `graded` | `ask` | 每次受支持的实际调用，含提权 | 低、中风险允许时自动放行。未放行的中风险和低、中风险的完全访问申请交主代理 |
+| `supervised` | `ask` | 每次受支持的实际调用，含提权 | 逐次复核可审的低、中风险调用 |
 
-`sandbox` 的审查对象是明确的单次请求。普通工具操作不产生审批记录。沙箱直接拒绝、未申请、参数无法安全展示或无法绑定原生工具时，不保证出现待审批项。`tiered` 和 `supervised` 不使用 DSH 完全访问预设，高风险、提权和审查失败均不放行。适配器针对 Desktop 0.3.0-rc.4，插件握手失败时不发送任务。续派继承原审批方式、权限和审批时限。
+四种模式均保留受限沙箱。`tiered`、`graded` 和 `supervised` 均直接拒绝高风险，不进入 `pending`，也不能通过 `decide` 覆盖。审查失败和无效请求均拦截。主代理可将无法决定的申请转交用户。普通沙箱拒绝不会自动转成提权申请。独立 CLI 缺少桌面审批插件，显式指定不支持的模式会失败。适配器针对 Desktop 0.3.0-rc.4，插件握手失败不发送任务。
+
+新任务由调度器写入 `approvalVersion: 2`，无需传入此字段。续派保留原版本、模式、权限和审批时限。新建任务指定 `sandbox` 会报错。历史 `sandbox` 仅将提权直接交主代理。无版本的旧 `tiered` 与 `supervised` 逐次审查且禁止提权。需要切换策略时新建任务。
 
 以下示例展示字段格式。宿主信息须按实际配置填写，可以只提供已知项。没有可靠值时省略。
 
@@ -87,7 +89,7 @@ $batch.events
   workspace = (Get-Location).Path
   role = 'test'
   permission = 'read-only'
-  approval = 'sandbox'
+  approval = 'tiered'
   approvalTimeout = 300
   lead = @{ agent = 'codex'; sandbox = 'workspace-write'; policy = 'on-request'; reviewer = 'auto_review' }
   task = '仅查看测试入口和配置，列出测试命令，不修改文件。'
@@ -96,7 +98,7 @@ $batch.events
 
 `lead` 是只用于展示的主代理宿主快照。支持 `agent`（codex、claude、other）、`sandbox`（read-only、workspace-write、danger-full-access）、`policy`（on-request、on-failure、untrusted、never）和 `reviewer`（auto_review、user）。初次派工可使用 JSON 字段，续派可在本次命令环境中传入 `DISPATCHER_LEAD` JSON。初次字段优先。未提供时不沿用上轮，也不影响任何授权。禁止写入路径、命令、账号或规则全文。
 
-收到 `native: true` 事件时核对 `target`。该事件没有模型风险结论。用 `pending` 查看工作目录、原始工具参数和理由。请求扩大的是单次工具权限，命令自身仍可能启动其他进程。详见 [授权边界](../docs/permissions.md)。
+收到 `native: true` 事件时核对 `target`。`tiered`、`graded` 和 `supervised` 可同时带有模型风险等级 `risk`。历史 `sandbox` 没有模型风险结论。用 `pending` 查看工作目录、原始工具参数和理由。请求扩大的是单次工具权限，命令自身仍可能启动其他进程。详见 [授权边界](../docs/permissions.md)。
 
 主代理收到审批事件后查看 `node $cli pending $id`，在同一轮内根据返回的请求 UUID 做一次决定。每个 UUID 独立，不能整批批准。下表中的 `$request` 是已核对的单个 UUID。
 

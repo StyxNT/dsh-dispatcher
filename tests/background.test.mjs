@@ -33,7 +33,7 @@ function setup(t){
     return call(alias?['run',id,'--background']:['start',id],
       JSON.stringify({workspace,role:'investigate',task,timeout:25,...options}),ok);
   }
-  return {call,start,home,live};
+  return {call,start,home,live,env};
 }
 
 test('independent work finishes while another task awaits a decision, then escalates and resumes',t=>{
@@ -145,9 +145,19 @@ test('concurrent requests keep independent notices across unrelated journal upda
 });
 
 test('native sandbox event escalates once and resume retains the sandbox but refreshes host metadata',t=>{
-  const {call,start}=setup(t);
+  const {call,start,home,env}=setup(t);
+  assert.match(start('retired','invalid',{approval:'sandbox'},false,false).error,/retired/);
+  // Seed a completed job from before retirement, then exercise real resume.
+  const previous=join(home,'tasks','native');
+  mkdirSync(previous,{recursive:true});
+  const repo=join(home,'示例');
+  writeFileSync(join(previous,'state.json'),JSON.stringify({id:'native',session:'session-test',status:'reported',
+    repo,cwd:repo,attempt:1,approval:'sandbox',approvalVersion:2,role:'test',permission:'read-only',timeout:25}));
+
   const lead={agent:'codex',sandbox:'workspace-write',policy:'on-request',reviewer:'auto_review'};
-  const receipt=start('native','native-test',{role:'test',permission:'read-only',approval:'sandbox',lead});
+  env.DISPATCHER_LEAD=JSON.stringify(lead);
+  const receipt=call(['resume','native','--background'],'native-test');
+  delete env.DISPATCHER_LEAD;
   assert.equal(receipt.permission,'read-only');
   const batch=call(['wait','native','--timeout','5']);
   const e=batch.events[0];
@@ -188,4 +198,17 @@ test('invalid sandbox, timeout, host metadata and write without scope fail befor
   for(const spec of [{permission:'danger-full-access'},{permission:'workspace-write'},
       {approvalTimeout:301},{approvalTimeout:0},{lead:{agent:'unknown-host'}},{lead:{path:'private'}}])
     assert.ok(start('bad','never',spec,false,false).error);
+});
+
+test('graded high verdict is rejected automatically without any approval event',t=>{
+  const {call,start}=setup(t);
+  const job=start('graded-call','high',{approval:'graded'});
+  assert.equal(job.approval,'graded');
+  const first=call(['wait','graded-call','--timeout','6']);
+  assert.deepEqual(first.events.map(e=>e.type),['completed']);
+  assert.deepEqual(call(['pending','graded-call']),[]);
+  const result=call(['result','graded-call']);
+  assert.equal(result.approvals[0].risk,'high');
+  assert.equal(result.approvals[0].by,'auto');
+  assert.equal(result.approvals[0].outcome,'rejected');
 });
