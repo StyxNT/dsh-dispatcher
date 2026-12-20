@@ -20,6 +20,9 @@ function fixture(t) {
   git('-C',workspace,'-c','user.name=Fixture','-c','user.email=example@example.invalid','commit','-qm','fixture');
   const env = {...process.env, DSH_CLI:script('worker.mjs'), DSH_DESKTOP_EXE:'',
     DISPATCHER_HOME:join(base,'state'), GH_TOKEN:'fixture_value'};
+  delete env.CODEX_THREAD_ID;
+  delete env.DISPATCHER_THREAD_ID;
+  delete env.DISPATCHER_THREAD_TITLE;
   const task = (task,extra) => JSON.stringify({workspace,role:'investigate',task,...extra});
   function call(op,id,input='',ok=true) {
     const r = spawnSync(process.execPath,[cli,op,...(id?[id]:[])],{env,input,encoding:'utf8',timeout:12000});
@@ -66,6 +69,9 @@ test('generic lead-agent prompt, model preset and isolated process records',t=>{
 test('isolated worktree and exact-session resume', t=>{
   const {call,task,workspace,env}=fixture(t);
   const r=call('run','w',task('edit: 测试',{role:'implement',scope:['a.txt']}));
+  assert.equal(r.permission,'workspace-write');
+  assert.equal(r.approval,'strict');
+  assert.deepEqual(r.approvals,[]);
   assert.deepEqual(r.files,['a.txt']);
   const review=verdict=>JSON.parse(execFileSync(process.execPath,[cli,'review','w',verdict],{env,encoding:'utf8'}));
   assert.equal(review('revise').review,'revise');
@@ -94,6 +100,72 @@ test('project metadata leaves the actual execution workspace intact',t=>{
   assert.equal(result.cwd,workspace);
   const metadata=join(env.DISPATCHER_HOME,'tasks','local','project.json');
   assert.equal(JSON.parse(readFileSync(metadata,'utf8')).root,projectRoot);
+});
+test('parent metadata is local to the task, stable on resume and assignable once to legacy jobs',t=>{
+  const {call,task,workspace,env}=fixture(t);
+  const parent={id:'feature-113',title:'主代理的功能需求'};
+  const path=id=>join(env.DISPATCHER_HOME,'tasks',id,'parent.json');
+  for (const bad of [null,{}, {...parent,id:'a/b'}, {...parent,title:'x\nx'}, {...parent,title:'password=fixture'},
+    {...parent,title:'x'.repeat(71)},{...parent,extra:true}])
+    assert.match(call('run','invalid',task('inspect',{parent:bad}),false).error,/Expected parent/);
+  const result=call('run','child',task('inspect',{parent,projectRoot:workspace,approval:'strict'}));
+  assert.equal(result.permission,'read-only');
+  assert.equal(result.approval,'strict');
+  assert.deepEqual(result.approvals,[]);
+  assert.equal(result.cwd,workspace);
+  assert(!JSON.stringify(result).includes(parent.title));
+  assert.deepEqual(JSON.parse(readFileSync(path('child'),'utf8')),parent);
+  assert.equal(call('resume','child','inspect again').attempt,2);
+  assert.deepEqual(JSON.parse(readFileSync(path('child'),'utf8')),parent);
+  call('run','legacy',task('inspect'));
+  assert(!existsSync(path('legacy')));
+  assert.equal(call('group','legacy',JSON.stringify(parent)).grouped,true);
+  call('group','legacy',JSON.stringify({...parent,id:'changed'}),false);
+  assert.deepEqual(JSON.parse(readFileSync(path('legacy'),'utf8')),parent);
+  call('group','missing',JSON.stringify(parent),false);
+});
+test('host thread overrides per-goal labels across workspaces and remains stable on rename and resume',async t=>{
+  const {parentView}=await import('../scripts/parent.mjs');
+  const {call,task,workspace,env}=fixture(t);
+  const lookup=id=>parentView(join(env.DISPATCHER_HOME,'tasks',id));
+  const parent={id:'goal',title:'工作包'};
+  call('run','old',task('inspect',{parent}));
+  call('bind','old','',false);
+  env.CODEX_HOME=workspace;
+  env.CODEX_THREAD_ID='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const index=join(workspace,'session_index.jsonl');
+  const label=title=>writeFileSync(index,[
+    JSON.stringify({id:env.CODEX_THREAD_ID,thread_name:'曾用名'}),
+    JSON.stringify({id:env.CODEX_THREAD_ID,thread_name:title}),
+    JSON.stringify({id:'other',thread_name:'另一个会话'}),'invalid'
+  ].join('\n'));
+  label('当前会话');
+  call('run','one',task('inspect',{parent}));
+  call('run','two',task('inspect',{projectRoot:tmpdir()}));
+  const first=lookup('one');
+  assert.equal(first.parentTitle,'当前会话');
+  assert.deepEqual(lookup('two'),first);
+  assert(!JSON.stringify(first).includes(env.CODEX_THREAD_ID));
+  assert(!readFileSync(join(env.DISPATCHER_HOME,'tasks','one','thread.json'),'utf8').includes(env.CODEX_THREAD_ID));
+  assert.equal(call('bind','old').bound,1);
+  assert.deepEqual(lookup('old'),first);
+  assert.equal(call('bind','old').bound,1);
+  label('新会话标题');
+  call('bind');
+  assert.deepEqual(lookup('one'),{...first,parentTitle:'新会话标题'});
+  assert.deepEqual(lookup('old'),lookup('two'));
+  env.CODEX_THREAD_ID='ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee';
+  label('新会话标题');
+  call('run','other',task('inspect'));
+  assert.notEqual(lookup('other').parentId,first.parentId);
+  call('bind','old','',false);
+  call('resume','one','inspect again');
+  assert.equal(lookup('one').parentId,first.parentId);
+  env.DISPATCHER_THREAD_ID='another-host/thread';
+  env.DISPATCHER_THREAD_TITLE='非 Codex 主任务';
+  call('run','foreign',task('inspect'));
+  assert.equal(lookup('foreign').parentTitle,'非 Codex 主任务');
+  assert.notEqual(lookup('foreign').parentId,lookup('other').parentId);
 });
 test('reject invalid scope, unexpected files, and dirty baseline',t=>{
   const {call,task,workspace}=fixture(t);

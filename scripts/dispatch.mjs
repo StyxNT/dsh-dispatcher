@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { runtime, execute, doctor, clean, home } from './dsh.mjs';
 import { collectActivity } from './activity.mjs';
 import { sanitizeEntry } from './dialogue.mjs';
+import { attachParent, validateParent, hostThread, linkThread } from './parent.mjs';
 import { observe, validId } from './observe.mjs';
 import { launch, assignment } from './background.mjs';
 import { approvalsCommand } from './approvals.mjs';
@@ -16,7 +17,7 @@ const worker = typeof process.send==='function' && ['run','resume'].includes(op)
   extra.length===1 && extra[0]==='--worker';
 let acknowledged=false;
 const root = join(home, 'tasks');
-const help = 'doctor | dashboard [stop] | start ID < task.json | run ID [--background] < task.json | resume ID [--background] < feedback.txt | events (ID or --any IDs) [--cursor TOKEN] | wait (ID or --any IDs) [--cursor TOKEN] [--timeout SECONDS] | status [ID] | result ID | cancel ID | pending ID | decide ID UUID allow|deny|escalate|user-allow|user-deny | review ID accept|revise';
+const help = 'doctor | dashboard [stop] | start ID < task.json | run ID [--background] < task.json | resume ID [--background] < feedback.txt | events (ID or --any IDs) [--cursor TOKEN] | wait (ID or --any IDs) [--cursor TOKEN] [--timeout SECONDS] | bind [IDs...] | group ID < parent.json | status [ID] | result ID | cancel ID | pending ID | decide ID UUID allow|deny|escalate|user-allow|user-deny | review ID accept|revise';
 const output = value => console.log(JSON.stringify(value, null, 2));
 const json = path => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
 function save(file, value) {
@@ -64,7 +65,7 @@ function plan(spec) {
       timeout < 1 || timeout > 7200) throw Error('Invalid workspace, role, workflow, task or timeout');
   if (spec.title !== undefined && (typeof spec.title !== 'string' || !spec.title.trim() || spec.title.length > 70))
     throw Error('Expected a short public title (1-70 characters)');
-  if (Object.keys(spec).some(k => !['workspace','projectRoot','role','scope','workflow','timeout','task','title','approval'].includes(k)))
+  if (Object.keys(spec).some(k => !['workspace','projectRoot','parent','role','scope','workflow','timeout','task','title','approval'].includes(k)))
     throw Error('Unknown task field');
   if (spec.approval !== undefined && !['strict','tiered','supervised'].includes(spec.approval))
     throw Error('Unknown approval mode');
@@ -129,6 +130,19 @@ async function main() {
   if (op==='events' || op==='wait') {
     return output(await observe(op,process.argv.slice(3),root,readStatus));
   }
+  if(op==='bind'){
+    const thread=hostThread();
+    if(!thread)throw Error('Missing host thread ID');
+    const ids=process.argv.slice(3);
+    if(!ids.every(validId)||new Set(ids).size!==ids.length)throw Error('Expected unique task IDs');
+    const dirs=ids.map(taskId=>{
+      const dir=join(root,taskId);
+      if(readStatus(join(dir,'state.json')).id!==taskId)throw Error('Task ID mismatch');
+      return dir;
+    });
+    linkThread(root,dirs,thread,save);
+    return output({bound:ids.length,titleAvailable:!!thread.title});
+  }
   const background=['run','resume'].includes(op) && extra.length===1 && extra[0]==='--background';
   if (!validId(id) || (!['review','decide'].includes(op) && !background && !worker && extra.length))
     throw Error(help);
@@ -136,6 +150,12 @@ async function main() {
   const file = join(dir,'state.json');
   const lock = join(dir,'running.lock');
   const cancel = join(dir,'cancel');
+  if (op === 'group') {
+    if (readStatus(file).id !== id) throw Error('Task ID mismatch');
+    if(existsSync(join(dir,'thread.json')))throw Error('Task already has a host thread');
+    attachParent(dir,validateParent(JSON.parse(input())));
+    return output({id,grouped:true});
+  }
   if (op === 'pending' || op === 'decide') {
     if (op === 'decide' && extra.length !== 2) throw Error(help);
     return output(approvalsCommand(dir,readStatus(file),extra));
@@ -170,11 +190,15 @@ async function main() {
     task = spec.task;
     j = {id, ...plan(spec), attempt: 1, approval:spec.approval ?? (rt.source==='desktop'?'tiered':'strict')};
     // Project metadata is local to the monitor. Never use it for execution or permissions.
+    const parent=spec.parent===undefined?null:validateParent(spec.parent);
     const projectRoot=spec.projectRoot;
     if(projectRoot!==undefined && (typeof projectRoot!=='string' || !isAbsolute(projectRoot) || !statSync(projectRoot).isDirectory()))
       throw Error('Expected an absolute project directory');
     mkdirSync(root,{recursive:true,mode:0o700});
     mkdirSync(dir,{mode:0o700});
+    const thread=hostThread();
+    if(thread)linkThread(root,[dir],thread,save);
+    else if(parent)attachParent(dir,parent);
     if(projectRoot) save(join(dir,'project.json'),{root:realpathSync(projectRoot)});
     j.cwd = j.base ? join(dir,'tree') : j.repo;
   }

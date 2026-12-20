@@ -18,7 +18,7 @@ export function runtime() {
     ? JSON.parse(readFileSync(config, 'utf8')).exe : null);
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
-    if (/^(GH_|GITHUB_|GIT_|OPENAI_|ANTHROPIC_|AWS_|AZURE_|NPM_TOKEN|NODE_OPTIONS|ELECTRON_RUN_AS_NODE|DISPATCHER_)/i.test(key)) delete env[key];
+    if (/^(CODEX_THREAD_ID$|GH_|GITHUB_|GIT_|OPENAI_|ANTHROPIC_|AWS_|AZURE_|NPM_TOKEN|NODE_OPTIONS|ELECTRON_RUN_AS_NODE|DISPATCHER_)/i.test(key)) delete env[key];
   }
   if (exe) {
     if (!isAbsolute(exe) || !existsSync(exe)) throw Error('Desktop executable missing. Check desktop.json');

@@ -342,7 +342,7 @@ test('panel wires approvals into dialogue and list without write actions', () =>
   assert(!/approve/i.test(panel));
 });
 
-test('panel shows the current round approval mode beside the detail title', () => {
+test('panel shows the current round sandbox and approval mode beside the detail title', () => {
   const panel = readFileSync(new URL('../web/panel.js', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../web/style.css', import.meta.url), 'utf8');
   const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
@@ -350,7 +350,9 @@ test('panel shows the current round approval mode beside the detail title', () =
   assert.match(panel, /approvalModeTitle/);
   assert.match(panel, /approval-mode/);
   assert.match(panel, /\$\('name'\)\.after\(approvalModeBadge\)/);
-  assert.match(panel, /showApprovalMode\(j\.approval\)/);
+  assert.match(panel, /showApprovalMode\(j\.approval,\s*j\.permission\)/);
+  assert.match(panel, /'read-only'\?'仅可查看'/);
+  assert.match(panel, /'workspace-write'\?'工作区内修改'/);
   assert.match(css, /\.approval-mode\b/);
   assert.doesNotMatch(css, /\.reading[^{]*\.approval-mode[^{]*\{[^}]*display\s*:\s*none/);
   // HTML stays untouched; the badge is created with safe DOM helpers.

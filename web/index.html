@@ -14,6 +14,7 @@
   <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="currentColor"/><path d="M10 12h5c6 0 4 16 11 16h4m-4-4 4 4-4 4M10 28h4c6 0 6-16 12-16h4m-4-4 4 4-4 4" fill="none" stroke="var(--inverse)" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/></svg>Agent Dispatcher</div>
     <h1>派工监控</h1>
     <label class="select" id="folder"><select id="workspace" aria-label="按工作区筛选"><option value="">全部工作区</option></select></label>
+    <label class="select" id="parentFilter"><select id="parentTask" aria-label="按主任务筛选"><option value="">全部主任务</option></select></label>
     <label class="search"><input id="search" type="search" placeholder="搜索任务、项目或 ID" aria-label="搜索任务、项目或 ID"></label>
   </div>
 </header>
@@ -37,7 +38,7 @@
             <h2 id="name"></h2><span id="badge"></span>
             <div class="controls"><select id="round" aria-label="任务轮次" hidden></select><button id="stop" hidden>停止任务</button></div>
           </div>
-          <div class="line"><span id="project"></span><span id="meta"></span></div>
+          <div class="line"><span id="project"></span><button id="parentLink" hidden></button><span id="meta"></span></div>
           <div id="summary"></div>
         </div>
         <div class="tabs">

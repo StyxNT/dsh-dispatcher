@@ -19,6 +19,7 @@ test('dashboard presents safe status, history, diff and guarded cancellation',as
   const html=await (await fetch(url+'/?view=inbox')).text();
   assert(!html.includes('data-mode'));
   assert.match(html,/data-tab="dialogue"[\s\S]*data-tab="flow"[\s\S]*data-tab="diff"/);
+  assert.match(html,/id="parentTask" aria-label="按主任务筛选"/);
   assert.match(html,/id="splitter" role="separator"/);
   assert.match((await fetch(url+'/splitter.mjs')).headers.get('content-type'),/javascript/);
   assert.match((await fetch(url+'/filter.mjs')).headers.get('content-type'),/javascript/);
@@ -80,6 +81,29 @@ test('dashboard presents safe status, history, diff and guarded cancellation',as
   assert.notEqual(byId['same-name-a'].workspaceId,byId['same-name-b'].workspaceId);
   assert.equal(byId['legacy-no-repo'].workspaceId,'unknown');
   assert.equal(byId['legacy-no-repo'].project,'未知工作区');
+  assert.equal(detail.parentId,undefined);
+  const parentPath=join(dir,'parent.json');
+  const parent=JSON.stringify({id:'opaque-local-042',title:'并发派工'});
+  for(const id of ['example','same-dir','same-name-a'])
+    writeFileSync(join(base,'tasks',id,'parent.json'),parent);
+  const listWithParent=await (await get('/api/tasks')).json();
+  assert(!JSON.stringify(listWithParent).includes('opaque-local-042'));
+  const lookup=id=>listWithParent.find(j=>j.id===id);
+  const groupId=lookup('example').parentId;
+  assert.match(groupId,/^[0-9a-f]{32}$/);
+  assert.equal(lookup('same-dir').parentId,groupId);
+  assert.equal(lookup('same-name-a').parentId,groupId);
+  for(const path of [task,task+'/1']){
+    const child=await (await get(path)).json();
+    assert.equal(child.parentId,groupId);
+    assert.equal(child.parentTitle,'并发派工');
+  }
+  for(const invalid of ['invalid',JSON.stringify({id:'local',title:'password=PRIVATE'})]){
+    writeFileSync(parentPath,invalid);
+    const item=await (await get(task)).json();
+    assert.equal(item.id,job.id);
+    assert.equal(item.parentTitle,undefined);
+  }
   const override=join(dir,'project.json');
   writeFileSync(override,JSON.stringify({root:sharedA}));
   for(const p of [task,task+'/1']){

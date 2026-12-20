@@ -1,5 +1,5 @@
 import {setupSplitter} from './splitter.mjs';
-import {phase,group,viewOf} from './filter.mjs';
+import {phase,group,viewOf,parentOf} from './filter.mjs';
 import {approvalSummary,approvalStatus,APPROVAL_ACTOR_LABELS,APPROVAL_STAGE_LABELS,approvalModeLabel,approvalModeTitle,isApprovalMode} from './approvals.mjs';
 const $=id=>document.getElementById(id);
 const labels={running:'运行中',pending:'待验收',accepted:'已通过',revise:'待返工',
@@ -7,6 +7,7 @@ const labels={running:'运行中',pending:'待验收',accepted:'已通过',revis
 const roles={investigate:'只读调查',review:'独立审查',implement:'代码实现',test:'测试开发'};
 const tools={read:'读取文件',edit:'编辑文件',write:'写入文件',glob:'查找文件',grep:'检索内容',pwsh:'执行命令',bash:'执行命令',apply_patch:'应用修改',ls:'列出目录',tool:'调用工具'};
 const glyphs={
+ branch:'M5 3v13q0 2 2 2h5M5 7h7M13 4h8v6h-8zM13 15h8v6h-8z',
  expand:'M9 4H4v5M15 4h5v5M4 15v5h5M20 15v5h-5',
  shrink:'M4 9h5V4M20 9h-5V4M9 20v-5H4M15 20v-5h5',
  folder:'M3 6V4h7l2 3h9v13H3zM3 10h18', search:'M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
@@ -53,7 +54,7 @@ async function api(path,opts={}){
 
 let all=[], selected='', filter='all', tab='dialogue', round='', current, replayTimer;
 let lastList='',lastDetail='',lastDiff='',version=0,busy=false,loaded=false;
-let workspace='',target=location.hash.slice(1), names=new Map(), lastDialogue='';
+let workspace='',parentTask='',target=location.hash.slice(1), names=new Map(), lastDialogue='';
 const storage={
  get(k){try{return localStorage.getItem('dispatch.'+k)||''}catch{return ''}},
  set(k,v){try{localStorage.setItem('dispatch.'+k,v)}catch{/* Preferences are optional. */}}
@@ -62,10 +63,11 @@ const stages=[['all','全部','total'],['running','运行中','running'],['pendi
 setupSplitter(document.querySelector('.layout'), $('splitter'));
 const approvalModeBadge=el('span','approval-mode');
 $('name').after(approvalModeBadge);
-function showApprovalMode(mode){
+function showApprovalMode(mode,permission){
+ const sandbox=permission==='read-only'?'仅可查看':permission==='workspace-write'?'工作区内修改':'';
  const known=isApprovalMode(mode);
- approvalModeBadge.textContent=approvalModeLabel(mode);
- approvalModeBadge.title=approvalModeTitle(mode);
+ approvalModeBadge.textContent=[sandbox,approvalModeLabel(mode)].filter(Boolean).join(" · ");
+ approvalModeBadge.title=[sandbox&&'沙箱 '+permission,approvalModeTitle(mode)].filter(Boolean).join(' / ');
  approvalModeBadge.dataset.mode=known?mode:'unknown';
  approvalModeBadge.classList.toggle('unknown',!known);
 }
@@ -89,6 +91,12 @@ function address(){
  if(location.search+location.hash!==url.slice(1))history.replaceState(null,'',url);
 }
 workspace=storage.get('workspace');
+parentTask=storage.get('parentTask');
+$('parentFilter').prepend(icon('branch'));$('parentFilter').append(icon('down'));
+$('parentLink').onclick=()=>{
+ if(!current?.parentId)return;
+ workspace='';parentTask=current.parentId;filter='all';$('search').value='';update();
+};
 $('folder').prepend(icon('folder'));$('folder').append(icon('down'));
 document.querySelector('.search').prepend(icon('search'));
 $('refresh').append(icon('refresh'));
@@ -118,13 +126,15 @@ function update(id){
  renderList();refresh();
 }
 function renderList(){
- const state=viewOf(all,{workspace,query:$('search').value,filter,selected});
- const {workspaces,counts,rows}=state;
+ const state=viewOf(all,{workspace,parent:parentTask,query:$('search').value,filter,selected});
+ const {workspaces,parents,counts,rows}=state;
+ parentTask=state.parent;
+ storage.set('parentTask',parentTask);
  workspace=state.workspace;
  storage.set('workspace',workspace);
  selectRow(state.selected);
  address();
- const key=JSON.stringify([workspaces,workspace,counts,filter,rows,selected]);
+ const key=JSON.stringify([workspaces,workspace,parents,parentTask,counts,filter,rows,selected]);
  if(key===lastList)return;
  lastList=key;
  const options=JSON.stringify(workspaces);
@@ -137,6 +147,15 @@ function renderList(){
  }
  $('workspace').value=workspace;
  $('workspace').title=$('workspace').selectedOptions[0].text;
+ const parentSelect=$('parentTask'), parentOptions=JSON.stringify(parents);
+ if(parentSelect.dataset.options!==parentOptions){
+   parentSelect.dataset.options=parentOptions;
+   parentSelect.replaceChildren(new Option('全部主任务',''),
+     ...parents.map(p=>new Option(p.label+' · '+p.count+' 项',p.id)));
+ }
+ parentSelect.value=parentTask;
+ parentSelect.title=parentSelect.selectedOptions[0].text;
+ $('parentFilter').classList.toggle('filtered',!!parentTask);
  $('total').textContent=rows.length;
  for(const b of $('filters').children){
    b.setAttribute('aria-pressed',filter===b.dataset.filter);
@@ -148,16 +167,18 @@ function renderList(){
    b.dataset.id=j.id;
    b.setAttribute('aria-current',String(j.id===selected));
    const name=names.get(j.workspaceId)||j.project;
-   const title=el('strong','',j.title), project=el('span','repo',name);
+   const title=el('strong','',j.title), project=el('span','repo');
+   const context=j.parentTitle&&!parentTask ? (workspace?j.parentTitle:name+' / '+j.parentTitle) : name;
+   project.append(el('span','',context));
    const wait=waitingLabel(j.approvalWaiting);
    if(wait){
      const hint=el('span','approval-wait',wait);
      hint.title=wait==='待主代理'?'等待主代理审批':wait==='待用户'?'等待用户审批':'等待主代理或用户审批';
      title.prepend(hint);
    }
-   project.prepend(icon('folder'));
+   project.prepend(icon(j.parentTitle&&!parentTask&&workspace?'branch':'folder'));
    const date=new Date(j.started).toLocaleDateString('zh-CN',{month:'numeric',day:'numeric'})+' '+time(j.started).slice(0,5);
-   b.title=j.title+' · '+name+' · '+j.id;
+   b.title=[j.title,name,j.parentTitle,j.id].filter(Boolean).join(' · ');
    b.append(title,project,el('span','role',roles[j.role]||j.role),el('span','calls',fmt(j.tools)+' 次调用'),el('time','',date),badge(j));
    b.onclick=()=>update(j.id);
    return b;
@@ -175,7 +196,7 @@ function renderList(){
    $('empty').replaceChildren(el('h2','',all.length?'没有匹配的任务':'等待第一条派工'));
    if(all.length){
      const b=el('button','ts-button','清除筛选');
-     b.onclick=()=>{workspace='';filter='all';$('search').value='';update();$('workspace').focus()};
+     b.onclick=()=>{workspace='';parentTask='';filter='all';$('search').value='';update();$('workspace').focus()};
      $('empty').append(b);
    }
  }
@@ -246,7 +267,10 @@ function fill(j,latest){
   lastDetail=key;
   $('project').textContent=(names.get(j.workspaceId)||j.project)+'   /   '+roles[j.role]+(latest.attempt<=1?'   /   第 1 轮':'');
   $('name').textContent=j.title;
-  showApprovalMode(j.approval);
+  showApprovalMode(j.approval,j.permission);
+  $('parentLink').hidden=!j.parentId;
+  $('parentLink').replaceChildren(icon('branch'),el('span','',j.parentTitle||''));
+  $('parentLink').title='查看此主任务在全部工作区的派工 · '+(j.parentTitle||'');
   $('badge').replaceChildren(badge(j));
   $('meta').textContent=j.id+'  ·  '+new Date(j.started).toLocaleString('zh-CN',{hour12:false})+(j.preset==='flash-max'?'  ·  DeepSeek Flash · max':'');
   $('stop').hidden=j.status!=='running'||!!round;
@@ -468,10 +492,13 @@ async function refresh(){
    all=list;
    loaded=true;
    if(target){
-     const [targetId,view]=target.split('/');
+     const [targetId,view,scope]=target.split('/');
      const linked=all.find(j=>j.id===targetId);
      if(linked){
        if(workspace && workspace!==linked.workspaceId)workspace=linked.workspaceId;
+       if(scope==='group' && linked.parentId){
+         workspace='';parentTask=linked.parentId;
+       }else if(parentTask && parentTask!==parentOf(linked))parentTask='';
        filter='all';$('search').value='';
        const next=['flow','diff'].includes(view)?view:'dialogue';
        if(next!==tab){clearDetail();tab=next}
@@ -528,7 +555,8 @@ $('replay').onclick=()=>{
 };
 $('round').onchange=e=>{round=e.target.value;reset()};
 $('search').oninput=()=>update();
-$('workspace').onchange=e=>{workspace=e.target.value;update()};
+$('workspace').onchange=e=>{workspace=e.target.value;parentTask='';update()};
+$('parentTask').onchange=e=>{parentTask=e.target.value;update()};
 $('pick').onchange=e=>update(e.target.value);
 window.addEventListener('hashchange',()=>{target=location.hash.slice(1);version++;refresh()});
 $('refresh').onclick=()=>{lastDialogue='';refresh()};

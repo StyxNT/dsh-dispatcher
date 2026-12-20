@@ -7,6 +7,7 @@ import {execFile, spawn} from 'node:child_process';
 import {promisify} from 'node:util';
 import {setTimeout as delay} from 'node:timers/promises';
 import {clean, home} from './dsh.mjs';
+import {parentView} from './parent.mjs';
 import {publicActivity} from './activity.mjs';
 import {sanitizeEntry} from './dialogue.mjs';
 import {approvalHistory, sanitizeApprovals, waitingStages} from '../web/approvals.mjs';
@@ -83,7 +84,9 @@ function view(j, detail=false) {
   const row={id,role,status,tools,tokens,started,finished,review,reviewedAt,attempt,cancelling,
     workspaceId:workspaceId(j.projectRoot||j.repo),project:projectName(j.projectRoot||j.repo),
     title:field(j.title||id),writable:!!j.base};
+  Object.assign(row,parentView(join(root,id)));
   if (detail) {
+    if (['read-only','workspace-write'].includes(j.permission)) row.permission=j.permission;
     if (j.preset === 'flash-max') row.preset=j.preset;
     row.usage=usageView(j);
     row.activityVersion=j.activityVersion || 0;
