@@ -112,6 +112,7 @@ export function createApprovals({dir,job,publish,send,cancelled,now=Date.now}) {
     writeFileSync(pendingFile(dir,id),call.snapshot,{flag:'wx',mode:0o600});
     Object.assign(row,{stage:'lead',by:'lead',updated:stamp()});
     record(row,'lead_wait');
+    row.notice=job.historyVersion;
     publish();
   }
   function poll() {
@@ -128,6 +129,7 @@ export function createApprovals({dir,job,publish,send,cancelled,now=Date.now}) {
       if (verb === 'escalate') {
         Object.assign(row,{stage:'user',by:'user',updated:stamp()});
         record(row,'escalate');
+        row.notice=job.historyVersion;
         publish();
         remove(path);
       } else {

@@ -1,0 +1,145 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {mkdirSync,mkdtempSync,rmSync,writeFileSync,existsSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {setTimeout as delay} from 'node:timers/promises';
+import {createApprovals} from '../scripts/approvals.mjs';
+import {observe} from '../scripts/observe.mjs';
+
+const cli=fileURLToPath(new URL('../scripts/dispatch.mjs',import.meta.url));
+function setup(t){
+  const home=mkdtempSync(join(tmpdir(),'background-test-'));
+  const workspace=join(home,'示例');
+  mkdirSync(workspace);
+  const env={...process.env,DISPATCHER_HOME:home,DSH_DESKTOP_EXE:'',
+    DSH_CLI:fileURLToPath(new URL('worker.mjs',import.meta.url))};
+  const jobs=new Set();
+  const live=id=>existsSync(join(home,'tasks',id,'running.lock'));
+  t.after(async()=>{
+    for(const id of jobs)if(live(id))writeFileSync(join(home,'tasks',id,'cancel'),'cancel');
+    for(let i=0;i<100 && [...jobs].some(live);i++)await delay(50);
+    rmSync(home,{recursive:true,force:true,maxRetries:5});
+  });
+  function call(args,input='',success=true){
+    const r=spawnSync(process.execPath,[cli,...args],{env,input,encoding:'utf8',timeout:12000});
+    assert.equal(r.status,success?0:1,String(r.error??'')+r.stdout+r.stderr);
+    return JSON.parse(r.stdout);
+  }
+  function start(id,task,options={},alias=false,ok=true){
+    jobs.add(id);
+    return call(alias?['run',id,'--background']:['start',id],
+      JSON.stringify({workspace,role:'investigate',task,timeout:25,...options}),ok);
+  }
+  return {call,start,home,live};
+}
+
+test('independent work finishes while another task awaits a decision, then escalates and resumes',t=>{
+  const {start,call,live}=setup(t);
+  const a=start('a','manual',{approval:'tiered'});
+  assert.equal(a.status,'running');
+  assert.equal(a.attempt,1);
+  assert.equal(a.approval,'tiered');
+  assert.ok(a.pid>0);
+  assert.equal(a.answer,undefined);
+  const b=start('b','medium',{approval:'tiered'},true);
+  assert.notEqual(a.pid,b.pid);
+  assert.equal(call(['wait','b','--timeout','8']).events[0].type,'completed');
+  const lead=call(['wait','a','--timeout','8']);
+  assert.equal(lead.events[0].stage,'lead');
+  assert.ok(live('a'));
+  const group=['--any','b','a'];
+  const batch=call(['events',...group]);
+  assert.deepEqual(batch.events.map(e=>e.type),['approval_required','completed']);
+  assert.deepEqual(batch.active,['a']);
+  assert.doesNotMatch(JSON.stringify(batch),/mock.txt|file_path|private intermediate|fixture_value/);
+  const request=lead.events[0].requestId;
+  assert.equal(request,call(['pending','a'])[0].id);
+  assert.equal(call(['events','--any','a','b','--cursor',batch.cursor]).reason,'idle');
+  const idle=call(['wait',...group,'--cursor',batch.cursor,'--timeout','1']);
+  assert.equal(idle.reason,'wait_timeout');
+  assert.deepEqual(idle.events,[]);
+  assert.equal(call(['status','a']).status,'running');
+  call(['decide','a',request,'escalate']);
+  const user=call(['wait',...group,'--cursor',idle.cursor,'--timeout','5']);
+  assert.equal(user.events.length,1);
+  assert.equal(user.events[0].stage,'user');
+  assert.equal(user.events[0].requestId,request);
+  call(['decide','a',request,'user-allow']);
+  const done=call(['wait',...group,'--cursor',user.cursor,'--timeout','5']);
+  assert.deepEqual(done.events,[{task:'a',attempt:1,type:'completed',status:'reported'}]);
+  assert.equal(call(['result','a']).approvals[0].by,'user');
+  assert.equal(call(['wait',...group,'--cursor',done.cursor]).reason,'settled');
+  assert.equal(call(['resume','a','--background'],'medium').attempt,2);
+  const next=call(['wait',...group,'--cursor',done.cursor,'--timeout','5']);
+  assert.deepEqual(next.events,[{task:'a',attempt:2,type:'completed',status:'reported'}]);
+});
+
+test('leaving a wait does not cancel a worker, explicit cancellation and task timeout are distinct',t=>{
+  const {start,call}=setup(t);
+  start('slow','hang');
+  assert.equal(call(['wait','slow','--timeout','0']).reason,'wait_timeout');
+  start('short','hang',{timeout:1});
+  const timeout=call(['wait','--any','slow','short','--timeout','6']);
+  assert.equal(timeout.events[0].type,'timeout');
+  assert.deepEqual(timeout.active,['slow']);
+  call(['cancel','slow']);
+  const cancelled=call(['wait','--any','slow','short','--cursor',timeout.cursor,'--timeout','6']);
+  assert.equal(cancelled.events[0].type,'cancelled');
+  assert.deepEqual(cancelled.active,[]);
+});
+
+test('invalid startup, duplicate ID, execution failure, missing task and dead dispatcher',t=>{
+  const {start,call,home}=setup(t);
+  assert.match(start('bad','x',{approval:'unknown'},false,false).error,/approval/);
+  assert.ok(call(['resume','missing','--background'],'feedback',false).error);
+  start('failure','nonzero');
+  assert.equal(call(['wait','failure','--timeout','6']).events[0].type,'failed');
+  assert.ok(start('failure','ignored',{},false,false).error);
+  assert.match(call(['events','absent'],'',false).error,/not found/);
+  const dir=join(home,'tasks','gone');
+  mkdirSync(dir);
+  writeFileSync(join(dir,'state.json'),JSON.stringify({id:'gone',attempt:1,status:'running',pid:2147483647}));
+  assert.equal(call(['wait','gone','--timeout','0']).events[0].type,'interrupted');
+});
+
+test('events reject unscoped, invalid or ambiguous arguments before reading any task',async()=>{
+  const never=()=>assert.fail('unexpected read');
+  for(const args of [[],['--any'],['..'],['NUL'],['a','b'],['--any','a','a'],
+    ['a','--cursor','!'],['a','--cursor','e30'],['a','--timeout','-1'],['a','--timeout','3601'],
+    ['--any',...Array.from({length:65},(_,i)=>String(i))]])
+    await assert.rejects(observe('wait',args,tmpdir(),never),/Invalid|Supply/);
+  await assert.rejects(observe('events',['a','--timeout','1'],tmpdir(),never),/Invalid/);
+});
+
+test('concurrent requests keep independent notices across unrelated journal updates',async t=>{
+  const {home}=setup(t);
+  const dir=join(home,'parallel');
+  mkdirSync(dir);
+  const job={id:'parallel',attempt:1,status:'running',approval:'tiered',started:new Date().toISOString(),
+    historyVersion:0,timeout:180,approvals:[]};
+  const broker=createApprovals({dir,job,cancelled:()=>false,publish(){},send(){}});
+  function request(automatic){
+    const id=crypto.randomUUID();
+    broker.message({type:'start',tool:'read',id});
+    broker.message({type:'verdict',id,hard:false,risk:'medium',decision:automatic?'allow':'deny',
+      action:'{"file_path":"readme.txt"}'});
+    return id;
+  }
+  const check=(...args)=>observe('events',[job.id,...args],home,()=>job);
+  const first=request(false);
+  const initial=await check();
+  assert.deepEqual(initial.events.map(e=>e.requestId),[first]);
+  request(true);
+  assert.equal((await check('--cursor',initial.cursor)).reason,'idle');
+  const second=request(false);
+  const batch=await check('--cursor',initial.cursor);
+  assert.deepEqual(batch.events.map(e=>e.requestId),[second]);
+  assert.equal((await check()).events.length,2);
+  broker.message({type:'withdraw',id:first});
+  assert.equal((await check('--cursor',batch.cursor)).reason,'idle');
+  broker.end();
+  assert.equal((await check()).events.length,0);
+});

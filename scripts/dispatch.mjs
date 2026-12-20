@@ -7,11 +7,16 @@ import { execFileSync } from 'node:child_process';
 import { runtime, execute, doctor, clean, home } from './dsh.mjs';
 import { collectActivity } from './activity.mjs';
 import { sanitizeEntry } from './dialogue.mjs';
+import { observe, validId } from './observe.mjs';
+import { launch, assignment } from './background.mjs';
 import { approvalsCommand } from './approvals.mjs';
 
 const [op, id, ...extra] = process.argv.slice(2);
+const worker = typeof process.send==='function' && ['run','resume'].includes(op) &&
+  extra.length===1 && extra[0]==='--worker';
+let acknowledged=false;
 const root = join(home, 'tasks');
-const help = 'doctor | dashboard [stop] | run ID < task.json | resume ID < feedback.txt | status [ID] | result ID | cancel ID | pending ID | decide ID UUID allow|deny|escalate|user-allow|user-deny | review ID accept|revise';
+const help = 'doctor | dashboard [stop] | start ID < task.json | run ID [--background] < task.json | resume ID [--background] < feedback.txt | events (ID or --any IDs) [--cursor TOKEN] | wait (ID or --any IDs) [--cursor TOKEN] [--timeout SECONDS] | status [ID] | result ID | cancel ID | pending ID | decide ID UUID allow|deny|escalate|user-allow|user-deny | review ID accept|revise';
 const output = value => console.log(JSON.stringify(value, null, 2));
 const json = path => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
 function save(file, value) {
@@ -121,8 +126,12 @@ async function main() {
     const list = existsSync(root) ? readdirSync(root).map(n=>join(root,n,'state.json')) : [];
     return output(list.filter(existsSync).map(readStatus));
   }
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(id || '') ||
-      /^(?:con|aux|prn|nul|com\d|lpt\d)$/i.test(id) || (!['review','decide'].includes(op) && extra.length)) throw Error(help);
+  if (op==='events' || op==='wait') {
+    return output(await observe(op,process.argv.slice(3),root,readStatus));
+  }
+  const background=['run','resume'].includes(op) && extra.length===1 && extra[0]==='--background';
+  if (!validId(id) || (!['review','decide'].includes(op) && !background && !worker && extra.length))
+    throw Error(help);
   const dir = join(root,id);
   const file = join(dir,'state.json');
   const lock = join(dir,'running.lock');
@@ -151,8 +160,9 @@ async function main() {
     writeFileSync(cancel,'cancel');
     return output({id, requested:'cancel'});
   }
+  if (op==='start' || background) return output(await launch(op==='start'?'run':op,id,input()));
   if (!['run','resume'].includes(op)) throw Error(help);
-  const text = input();
+  const text = worker ? await assignment() : input();
   const rt = runtime();
   let j, task;
   if (op === 'run') {
@@ -202,6 +212,13 @@ async function main() {
     try {
       if (op === 'run' && j.base) git(j.repo,'worktree','add','--detach',j.cwd,j.base);
       save(join(dir,'request-'+j.attempt+'.json'),sanitizeEntry(task));
+      if (worker) {
+        if (!process.connected) throw Error('Startup channel closed');
+        const {attempt,pid,status,approval,started}=j;
+        await new Promise((resolve,reject)=>process.send({id,attempt,pid,status,approval,started},
+          err=>err?reject(err):resolve()));
+        acknowledged=true;
+      }
       await execute(rt,j,message(j,task),saveProgress,()=>existsSync(cancel),activity);
       inspect(j);
     } catch (err) {
@@ -209,15 +226,18 @@ async function main() {
       j.error = clean(err.message).slice(0,600);
     }
     j.finished = new Date().toISOString();
-    saveProgress();
     save(join(dir,'round-'+j.attempt+'.json'),j);
-    output(j);
+    saveProgress();
+    if (!worker) output(j);
+    else if (!acknowledged && process.connected) process.send({error:j.error||'Cannot start task'});
     if (j.status !== 'reported') process.exitCode = 1;
   } finally {
     unlinkSync(lock);
   }
 }
 main().catch(err => {
-  output({error:clean(err.message).slice(0,600)});
+  const failure={error:clean(err.message).slice(0,600)};
+  if (!worker) output(failure);
+  else if (!acknowledged && process.connected) process.send(failure);
   process.exitCode = 1;
 });

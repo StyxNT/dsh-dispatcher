@@ -15,16 +15,16 @@ $id = 'task-' + [guid]::NewGuid().ToString('N')
   scope = @('src/total.mjs','test/total.test.mjs')
   timeout = 1200
   task = '只处理 total([]) 返回 0。先写一条测试并验证预期失败，再做最小实现。运行 node --test test/total.test.mjs，汇报红绿两次退出码和断言。'
-} | ConvertTo-Json | node $cli run $id
+} | ConvertTo-Json | node $cli start $id
 ```
 
-`run` 和 `resume` 在前台等到子进程退出。并发时用独立终端会话和任务 ID。另一终端可查询或取消。
+`start ID` 等价于 `run ID --background`。启动成功后返回 `id`、`attempt`、`pid`、`status`、`approval`、`started`。此时仍需观察运行结果。每个并行任务分别提交，使用不同 ID。省略后台选项的 `run` 和 `resume` 会在前台等到本轮结束。
 
 ```powershell
 node $cli status
 node $cli status $id
 node $cli result $id
-'仅修复已确认的失败断言，并复跑相同命令。' | node $cli resume $id
+'仅修复已确认的失败断言，并复跑相同命令。' | node $cli resume $id --background
 # 如需取消仍在运行的任务
 node $cli cancel $id
 ```
@@ -35,9 +35,31 @@ node $cli cancel $id
 - 只有退出码 0、会话匹配且收到完成事件和非空报告时返回 `reported`。超出文件范围或改动 Git 基线将失败。`failed`、`timeout`、`cancelled` 都不是验收通过。确认会话可恢复、工作区未移动且无越界变更后，可在相同权限内重试。
 - Windows 状态根目录为用户的 `AppData/Local/agent-dispatcher`，其他系统为 `~/.local/state/agent-dispatcher`。可用绝对路径 `DISPATCHER_HOME` 替换。`tasks/<id>` 保存每轮报告和当前状态。DSH 自身还会独立保存会话。报告可能含路径和业务信息，不要发布。历史报告不保存原始工具流。需要人工审批时临时保存待确认参数，详见下节。
 
+## 统一事件等待
+
+单任务用 `node $cli events $id` 或 `node $cli wait $id --timeout 60`。并行时用 `--any` 显式传入本轮管理的 1–64 个不同任务 ID。下面假定两个任务已经启动，示例中的每次查询都应先处理上一次返回的整批事件。
+
+```powershell
+$ids = @('task-a','task-b')
+$batch = node $cli events --any @ids | ConvertFrom-Json
+$batch.events
+# 处理事件并完成一段独立工作。仍有事做时立即检查
+$batch = node $cli events --any @ids --cursor $batch.cursor | ConvertFrom-Json
+$batch.events
+# 处理本批后，若已空闲且还有运行中的任务
+$batch = node $cli wait --any @ids --timeout 60 --cursor $batch.cursor | ConvertFrom-Json
+$batch.events
+```
+
+- 检查退出码。命令失败时保留旧游标并查明原因。成功时 `active` 是仍在运行的 ID。若 `reason=events`，按数组顺序处理。每条有 `task`、`attempt` 和 `type`。
+- `approval_required` 附阶段、请求 UUID、风险和过期时间。先用 `pending` 确认当前参数。转交用户后同一请求会再次通知。保存未决事项，等待用户实际答复。
+- `completed` 表示 `reported`，用 `result` 获取报告并独立复验。`failed`、`timeout`、`cancelled`、`interrupted` 用 `status` 诊断。同一 ID 续派时轮次递增。
+- `idle` 表示立即检查暂无新事件。`wait_timeout` 表示本次等待到期，任务照常运行。只有 `wait` 接受 `--timeout`，单位为整秒，默认 60，范围 0–3600，0 仅检查一次。`settled` 表示没有运行中任务和新事件。不要反复等待已结束的组。
+- `--cursor` 在两个命令间通用。先处理或登记整批再传入返回的游标。不要混用不同会话的游标。丢失游标时不传，重新发现当前待办和最新终态。普通工具进度用 `status` 查看。详见 [设计文档](../docs/background-dispatch.md)。
+
 ## 三级权限审批
 
-`run` 允许指定 `approval`，同一任务续派继承初始模式。支持以下取值。
+`start` 和 `run` 允许指定 `approval`，同一任务续派继承初始模式。支持以下取值。
 
 | 模式 | 行为 |
 | --- | --- |
@@ -47,7 +69,7 @@ node $cli cancel $id
 
 新审查适配器针对 DSH Desktop 0.3.0-rc.4 的实验性插件。通过本轮 Headless 补丁加载，在独立上下文中调用随包的审查器，不注册其完全访问预设。审查模型沿用当前会话的模型路由，审查强度由 DSH 控制。每个受支持的原生调用和 PTC 内层调用分别审查，外层 `run_code` 由原沙箱约束。插件启动握手前不发送派工正文。版本不匹配、审查失败、参数过长或包含疑似敏感信息的待确认请求均不放行。插件错误时排查兼容性，禁止自动降级。
 
-主代理在运行期间用另一终端查看 `node $cli pending $id`，在同一轮内根据返回的请求 UUID 做一次决定。每个 UUID 独立，不能整批批准。下表中的 `$request` 是已核对的单个 UUID。
+主代理收到审批事件后查看 `node $cli pending $id`，在同一轮内根据返回的请求 UUID 做一次决定。每个 UUID 独立，不能整批批准。下表中的 `$request` 是已核对的单个 UUID。
 
 | 命令 | 适用情况 |
 | --- | --- |
@@ -94,7 +116,7 @@ git -C $j.cwd diff $j.base --
 
 ## 运行时
 
-- 调度器在 `run`、`resume` 和 `doctor` 的 Headless 检查中使用 `--patch` 加载 `scripts/flash-max.yml`，指定 `deepseek-account`、`deepseek-flash` 和 `reasoningEffort: max`。需要支持此配置的 DSH 及对应模型权限。面板显示派工预设，不代表服务端计费证明。此配置不修改桌面或其他 Headless 会话的默认值。
+- 调度器在 `start`、`run`、`resume` 和 `doctor` 的 Headless 检查中使用 `--patch` 加载 `scripts/flash-max.yml`，指定 `deepseek-account`、`deepseek-flash` 和 `reasoningEffort: max`。需要支持此配置的 DSH 及对应模型权限。面板显示派工预设，不代表服务端计费证明。此配置不修改桌面或其他 Headless 会话的默认值。
 
 - Windows 桌面版在状态根下的 `desktop.json` 保存 `{"exe":"<桌面版主程序绝对路径>"}`，或显式设置 `DSH_DESKTOP_EXE`。使用桌面安装包内置 CLI，不调用命令行批处理。已验证 0.3.0-rc.4，升级后重跑 `doctor`。
 - 独立 CLI 可指定 `DSH_CLI` 为可执行文件或 JS 入口绝对路径，JS 入口需匹配其 Node 要求。未指定桌面端时，非 Windows 系统可直接解析 PATH 中的 `dsh`。
