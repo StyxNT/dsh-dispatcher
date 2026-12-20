@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'n
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { approvalsCommand, createApprovals } from '../scripts/approvals.mjs';
+import { reviewable, approvalsCommand, createApprovals } from '../scripts/approvals.mjs';
 
 function fixture(t,approval='tiered') {
   const dir = mkdtempSync(join(tmpdir(),'approval-'));
@@ -191,4 +191,19 @@ test('native approval rejects sensitive actions, disallows protocol swaps and ex
   assert(q.sent.every(reply=>!reply.allow));
   assert(!readFileSync(join(q.dir,'approval-history-1.jsonl'),'utf8').includes('example.txt'));
   assert.throws(()=>q.cli(id,'user-allow'));
+});
+
+test('a review error remains fatal when its row leaves the recent cache',t=>{
+  const q=fixture(t);
+  q.start('error');
+  for(let i=0;i<80;i++)q.start('low');
+  assert.equal(q.job.approvals.length,80);
+  assert.ok(q.job.approvals.every(r=>r.outcome==='allowed'));
+  assert.equal(q.incomplete(),true);
+});
+
+test('ordinary tokenizer files pass preflight while credential paths stay blocked',()=>{
+  assert.equal(reviewable(JSON.stringify({file_path:'src/tokenizer.mjs'})),true);
+  for(const file_path of ['token.txt','accessToken.json','tokenSecret','credentials.json'])
+    assert.equal(reviewable(JSON.stringify({file_path})),false);
 });

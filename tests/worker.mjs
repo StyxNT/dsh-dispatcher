@@ -1,4 +1,4 @@
-import {readFileSync,writeFileSync} from 'node:fs';
+import {existsSync,readFileSync,writeFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 
 const args = process.argv.slice(2);
@@ -7,8 +7,8 @@ if (args.includes('--version')) { console.log('fixture'); process.exit(0); }
 if (args.includes('--help')) { console.log('--json --session-id --permission-mode --approval-policy'); process.exit(0); }
 const native=args[args.indexOf('--approval-policy')+1]==='ask';
 if (process.send) {
-  if (process.env.TEST_NO_PLUGIN) process.exit(1);
-  process.send({type:'ready',bridge:native?'native':'model',mode:process.env.TEST_BAD_MODE?'sandbox':process.env.DISPATCH_BRIDGE});
+  if (existsSync('no-plugin.fixture')) process.exit(1);
+  process.send({type:'ready',bridge:native?'native':'model',mode:existsSync('bad-mode.fixture')?'sandbox':process.env.DISPATCH_BRIDGE});
 }
 const fullPrompt = readFileSync(0,'utf8');
 assert.ok(fullPrompt.startsWith('You are a DSH worker supervised by the lead agent. '));
@@ -24,6 +24,8 @@ assert.equal(value('--approval-policy'),process.env.DISPATCH_BRIDGE?'ask':'never
 assert(!process.env.DISPATCHER_LEAD);
 assert.equal(args.at(-1),'-');
 assert(!process.env.GH_TOKEN);
+for(const key of ['PGPASSWORD','DATABASE_URL','HF_TOKEN','OTHER_PRIVATE_VALUE'])
+  assert(!(key in process.env));
 assert(!process.env.CODEX_THREAD_ID);
 assert(!process.env.DISPATCHER_THREAD_ID);
 assert(!process.env.DISPATCHER_THREAD_TITLE);
@@ -72,6 +74,7 @@ if(native && process.env.DISPATCH_BRIDGE==='sandbox'){
 }
 send({type:'tool_result',callId:'one',status:'completed',result:'private intermediate'});
 send({type:'status',phase:'step_end',usage:{inputTokens:10,cacheReadTokens:18,cacheWriteTokens:2,outputTokens:4}});
+if (prompt.includes('early-write')) writeFileSync('extra.txt','before stop');
 if (prompt.includes('hang')) await new Promise(resolve=>setTimeout(resolve,15000));
 if (prompt.includes('edit:')) {
   assert.equal(value('--permission-mode'),'workspace-write');

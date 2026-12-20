@@ -230,7 +230,7 @@ test('dashboard presents safe status, history, diff and guarded cancellation',as
   }
   const approvalAt='2025-02-03T04:05:06.000Z';
   const approvalId='11111111-2222-4333-8444-555555555555';
-  addTask('approval-task',{repo:base,status:'reported',started:'2025-01-01T00:00:10.000Z',
+  addTask('approval-task',{repo:base,status:'running',pid:process.pid,started:'2025-01-01T00:00:10.000Z',
     approvals:[
       {id:approvalId,tool:'pwsh',stage:'lead',outcome:'pending',by:'auto',at:approvalAt,updated:approvalAt,
         command:'PRIVATE_COMMAND',args:['PRIVATE_ARGS'],reason:'PRIVATE_REASON',path:'PRIVATE_PATH'},
@@ -267,6 +267,10 @@ test('dashboard presents safe status, history, diff and guarded cancellation',as
   const approvalRows=Object.fromEntries(approvalList.map(row=>[row.id,row]));
   assert.deepEqual(approvalRows['approval-task'].approvalWaiting,['lead','user']);
   assert.equal('approvalWaiting' in approvalRows['legacy-approvals'],false);
+  const stoppedPath=join(base,'tasks','approval-task','state.json');
+  writeFileSync(stoppedPath,JSON.stringify({...JSON.parse(readFileSync(stoppedPath)),status:'interrupted'}));
+  const stopped=(await (await get('/api/tasks')).json()).find(row=>row.id==='approval-task');
+  assert.equal(stopped.approvalWaiting,undefined);
   assert.equal('approvals' in approvalRows['approval-task'],false);
   const approvalListText=JSON.stringify(approvalList);
   for(const secret of [approvalId,'PRIVATE_COMMAND','PRIVATE_ARGS','PRIVATE_REASON','PRIVATE_PATH'])
@@ -286,6 +290,18 @@ test('dashboard presents safe status, history, diff and guarded cancellation',as
   assert(!JSON.stringify(recorded).includes(approvalId));
   assert(!JSON.stringify(recorded).includes('PRIVATE_COMMAND'));
   assert.equal((await (await get('/api/tasks/approval-task/dialogue/1')).json()).approvalHistory,undefined);
+  const denied={...entry,stage:'closed',risk:'high',event:'auto_deny',outcome:'rejected',
+    detail:{operation:'目标 · fixture.txt',decision:'deny',reason:'outside fixture scope'}};
+  writeFileSync(journal,[entry,denied].map(e=>JSON.stringify(e)).join('\n'));
+  const [denial]=(await roundHistory()).approvalHistory;
+  assert.equal(denial.operation,denied.detail.operation);
+  assert.equal(denial.reason,denied.detail.reason);
+  assert.equal(denial.decision,'deny');
+  for(const url of ['/api/tasks','/api/tasks/approval-task','/api/tasks/approval-task/3']){
+    const response=await get(url);
+    assert.equal(response.status,200);
+    assert.doesNotMatch(await response.text(),/fixture\.txt|outside fixture scope/);
+  }
   writeFileSync(journal,'malformed');
   assert.equal((await roundHistory()).historyUnavailable,true);
   const cancel=(started)=>fetch(url+task+'/cancel',{method:'POST',headers:{...headers,'x-started':started}});

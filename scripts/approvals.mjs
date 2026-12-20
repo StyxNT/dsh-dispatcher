@@ -1,3 +1,4 @@
+import {operationOf,reviewDetail} from './approval-detail.mjs';
 import { join } from 'node:path';
 import { appendFileSync, existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { sanitizeText } from './dialogue.mjs';
@@ -39,7 +40,11 @@ export function approvalsCommand(dir,job,args) {
       const validRisk=['low','medium'].includes(p.risk);
       if (reviewable(p.action) && (native ? p.native===true : validRisk) && Date.parse(p.expires)>Date.now())
         return [{...row,...(native?{native:true,cwd:job.cwd,permission:job.permission}:{risk:p.risk}),action:p.action,expires:p.expires}];
-    } catch { /* already resolved */ }
+    } catch (err) {
+      // A completed call can remove its file before publishing the next state.
+      // Other I/O failures must not silently consume an event cursor.
+      if(err.code!=='ENOENT')throw Error('Cannot read pending approval. Retry with the previous cursor.');
+    }
     return [];
   });
   const row = rows.find(r=>r.id===id);
@@ -50,11 +55,11 @@ export function approvalsCommand(dir,job,args) {
   return {id,submitted:verb};
 }
 
-// Only metadata enters state and round history. An exact action, when safe
+// Only metadata enters state. The local journal may include bounded previews. An exact action, when safe
 // to display, is visible via the local CLI only while awaiting a decision.
 export function reviewable(action) {
   if (typeof action !== 'string' || !action || action.length>4096 ||
-      /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\.env\b|\.ssh\b|credential|private.key|authorization|password|secret|token|api[_-]?key|cookie|bearer\b/i.test(action)) return false;
+      /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\.env\b|\.ssh\b|credential|private.key|authorization|password|secret|token(?!iz(?:er|ation)\b)|api[_-]?key|cookie|bearer\b/i.test(action)) return false;
   try {
     const args = JSON.parse(action,(key,value)=>{
       // Check decoded strings too. JSON escapes can hide terminal controls.
@@ -67,22 +72,31 @@ export function reviewable(action) {
   } catch { return false; }
 }
 
-export function createApprovals({dir,job,publish,send,cancelled,now=Date.now}) {
+export function createApprovals({dir,job,publish,send,cancelled,now=Date.now,details=false}) {
+  const previews=new WeakMap();
+  function describe(row,action,verdict){
+    if(!details)return;
+    const op=reviewable(action)?operationOf(row.tool,action):undefined;
+    previews.set(row,reviewDetail(op,verdict));
+  }
   const modelBridge = usesNative(job) && job.approval!=='sandbox';
   const graded = modelBridge && job.approval==='graded';
   const seen = new Set(job.approvals.map(row=>row.id));
   const live = new Map();
+  let failed=false;
   const stamp = () => new Date(now()).toISOString();
   // The short status list is a cache. Preserve every transition separately per
   // round before publishing state or letting the suspended call proceed.
   const journal = join(dir,'approval-history-'+job.attempt+'.jsonl');
   function record(row,event) {
     const {id,tool,stage,by,outcome,at,updated,risk,target} = row;
-    const line = JSON.stringify({id,tool,stage,by,outcome,at,updated,risk,target,event});
+    const line = JSON.stringify({id,tool,stage,by,outcome,at,updated,risk,target,event,detail:previews.get(row)});
+    previews.delete(row);
     appendFileSync(journal,line+'\n',{flag:job.historyVersion?'a':'wx',mode:0o600});
     job.historyVersion = (job.historyVersion || 0) + 1;
   }
   function close(row,outcome,by,reply=true,event=outcome) {
+    if(outcome==='error')failed=true;
     live.delete(row.id);
     if (row.stage !== 'auto') {
       remove(pendingFile(dir,row.id));
@@ -112,6 +126,7 @@ export function createApprovals({dir,job,publish,send,cancelled,now=Date.now}) {
       if(native){
         Object.assign(row,{stage:'lead',by:'lead'});
         if(cancelled())return close(row,'cancelled','system');
+        describe(row,m.action);
         return waitForLead(call,m);
       }
       if (modelBridge) {
@@ -147,6 +162,7 @@ export function createApprovals({dir,job,publish,send,cancelled,now=Date.now}) {
     if (!['low','medium','high'].includes(m.risk) || typeof m.hard !== 'boolean')
       return close(row,'error','system');
     row.risk=m.risk;
+    describe(row,call.action??m.action,m);
     if (m.risk==='high')
       return close(row,'rejected','auto',true,'auto_deny');
     if (!['allow','deny'].includes(m.decision) || (m.risk==='low' && m.decision!=='allow'))
@@ -208,5 +224,5 @@ export function createApprovals({dir,job,publish,send,cancelled,now=Date.now}) {
   function end(outcome='cancelled') {
     for (const {row} of live.values()) close(row,outcome,'system',false);
   }
-  return {message,poll,end};
+  return {message,poll,end, incomplete:()=>failed || live.size>0};
 }

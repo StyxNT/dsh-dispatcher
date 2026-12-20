@@ -69,7 +69,10 @@ export function installBridge(ctx,expected,ask,mode='sandbox'){
     if(typeof cwd!=='string'||relative(process.cwd(),cwd)!==''||!valid())return 'rejected';
     const ok=await ask({type:mode==='sandbox'?'native':'start',id:randomUUID(),tool:exec.name,
       target,action:action.length<=4096?action:undefined},exec.signal,exec);
-    return ok===true && valid() ? 'allowed-once' : 'rejected';
+    if(ok!==true || !valid())return 'rejected';
+    const after=await ctx.workingDirectory.ensure(exec.agent,exec.signal);
+    return typeof after==='string' && relative(cwd,after)==='' &&
+      relative(process.cwd(),after)==='' && valid() ? 'allowed-once' : 'rejected';
   },{prepend:true});
 }
 
@@ -128,7 +131,7 @@ export async function apply(ctx){
     }
     const hard=risk==='high'||risk==='error'||JSON.stringify(exec.arguments)!==action;
     const allowed=await request({type:'verdict',id,action:safe?action:undefined,
-      risk,decision:state.decision,tokens:state.tokens,hard},signal);
+      risk,decision:state.decision,reason:state.reason,tokens:state.tokens,hard},signal);
     return allowed && !hard;
   },mode);
   process.send({type:'ready',bridge:'native',mode});

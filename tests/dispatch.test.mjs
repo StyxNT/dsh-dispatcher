@@ -20,7 +20,8 @@ function fixture(t) {
   git('-C',workspace,'add','a.txt');
   git('-C',workspace,'-c','user.name=Fixture','-c','user.email=example@example.invalid','commit','-qm','fixture');
   const env = {...process.env, DSH_CLI:script('worker.mjs'), DSH_DESKTOP_EXE:'',
-    DISPATCHER_HOME:join(base,'state'), GH_TOKEN:'fixture_value'};
+    DISPATCHER_HOME:join(base,'state'), GH_TOKEN:'fixture_value',
+    PGPASSWORD:'fixture',DATABASE_URL:'fixture',HF_TOKEN:'fixture',OTHER_PRIVATE_VALUE:'fixture'};
   delete env.CODEX_THREAD_ID;
   delete env.DISPATCHER_THREAD_ID;
   delete env.DISPATCHER_THREAD_TITLE;
@@ -260,7 +261,7 @@ test('dialogue requests truncate at 32000 characters',t=>{
   assert.match(req.text,/^report line\n/);
 });
 test('tiered IPC starts before assignment, preserves sandbox and resets on resume', t=>{
-  const {call,task,env}=fixture(t);
+  const {call,task,workspace}=fixture(t);
   call('run','bad-mode',task('test',{approval:'full'}),false);
   const result=call('run','tier',task('test',{approval:'tiered'}));
   assert.equal(result.reviewTokens,300);
@@ -276,7 +277,7 @@ test('tiered IPC starts before assignment, preserves sandbox and resets on resum
   assert.equal(again.reviewTokens,300);
   assert.equal(again.approvals.length,1);
   assert.notEqual(again.approvals[0].id,result.approvals[0].id);
-  env.TEST_NO_PLUGIN='1';
+  writeFileSync(join(workspace,'no-plugin.fixture'),'');
   const fail=call('run','missing-plugin',task('test',{approval:'tiered'}),false);
   assert.match(fail.error,/No assignment sent/);
 });
@@ -331,9 +332,26 @@ test('desktop defaults to tiered and unversioned jobs resume without gaining nat
   assert.equal(old.approval,'tiered');
   assert.equal(old.approvals[0].tool,'read');
   assert.equal(old.approvals[0].target,undefined);
-  env.TEST_BAD_MODE='1';
+  writeFileSync(join(first.repo,'bad-mode.fixture'),'');
   const fail=call('run','bad-bridge',task('test',{approval:'tiered'}),false);
   assert.equal(fail.status,'failed');
   assert.equal(fail.tools,0);
   assert.equal(fail.session,undefined);
+});
+
+test('post-run inspection retains timeout and cancel events with out-of-scope files', async t=>{
+  const {call,task}=fixture(t);
+  for(const stop of ['cancelled','timeout']){
+    const spec=task('early-write hang edit:',{role:'test',scope:['a.txt'],timeout:stop==='timeout'?2:15});
+    call('start',stop,spec);
+    if(stop==='cancelled'){
+      const {cwd}=call('status',stop);
+      for(let i=0;i<100&&!existsSync(join(cwd,'extra.txt'));i++)await delay(30);
+      call('cancel',stop);
+    }
+    assert.equal(call('wait',stop).events[0].type,stop);
+    const result=call('result',stop);
+    assert.deepEqual(result.outside,['extra.txt']);
+    assert.match(result.error,/Out-of-scope/);
+  }
 });

@@ -264,8 +264,9 @@ async function main() {
       await execute(rt,j,message(j,task),saveProgress,()=>existsSync(cancel),activity);
       inspect(j);
     } catch (err) {
-      j.status = 'failed';
-      j.error = clean(err.message).slice(0,600);
+      // Preserve why execution stopped, alongside any post-run scope violation.
+      if (!['cancelled','timeout'].includes(j.status)) j.status = 'failed';
+      j.error = clean([err.message,j.error].filter(Boolean).join(' / ')).slice(0,600);
     }
     j.finished = new Date().toISOString();
     save(join(dir,'round-'+j.attempt+'.json'),j);

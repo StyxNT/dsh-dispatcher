@@ -46,7 +46,8 @@ test('reject an unbound operation, changed scope, missing identity, remote host 
 });
 
 test('cancellation, mutated tool arguments or policy changes invalidate a late decision',async()=>{
-  for(const mutate of [q=>q.controller.abort(),q=>q.exec.arguments.file_path='changed.txt',
+  for(const mutate of [q=>q.controller.abort(),q=>q.ctx.workingDirectory.ensure=async()=>process.cwd()+'/changed',
+    q=>q.exec.arguments.file_path='changed.txt',
     q=>q.exec.agent.session.policy='never']){
     const q=fixture(async()=>{mutate(q);return true;});
     assert.equal(await q.run(),'rejected');

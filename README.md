@@ -1,5 +1,7 @@
 # Agent Dispatcher
 
+首次安装、换机或检查环境时，先执行 [安装与验收清单](references/install.md)。只有本文件时，从 [GitHub 仓库](https://github.com/StyxNT/agent-dispatcher) 获取完整目录。
+
 本 Skill 供任意具备读取 Skill 和执行 CLI 权限的主代理调用。主代理负责设计、拆解和独立验收，通过 DeepSeek Harness Headless 委派调查、实现和返工。每个写任务使用独立 Git worktree，调度器不会自动合并或发布。
 
 ## 安装
@@ -34,7 +36,7 @@ DSH Desktop 0.3.0-rc.4 新任务默认使用 `tiered`。沙箱内读写不调用
 
 `graded` 对每个受支持的工具调用做模型审查。低、中风险明确允许时自动放行，低、中风险的单次完全访问和未放行的中风险交主代理复核，高风险直接拒绝。`supervised` 要求主代理逐项确认可审调用，高风险直接拦截。模型异常或无效申请不放行。`strict` 关闭模型审查且禁止提权（独立 CLI 默认）。
 
-新任务不再接受 `sandbox`。已创建的任务按原规则续派。看板分别显示沙箱、DSH 自动审查范围、调度器策略和当轮主代理宿主配置，派工对话可展开审批历史。
+新任务不再接受 `sandbox`。已创建的任务按原规则续派。看板分别显示沙箱、DSH 自动审查范围、调度器策略和当轮主代理宿主配置，任务详情显示 `strict`、`tiered`、`graded` 或 `supervised` 等实际规则名。在派工对话的权限审批中点击详情可查看操作摘要、模型建议、可用的拒绝原因与最终裁决。
 
 详见 [权限与审批设计](docs/permissions.md)、[命令和选型](references/cli.md#三级权限审批) 和 [后台调度](docs/background-dispatch.md)。
 

@@ -166,8 +166,8 @@ export function approvalBadges(mode, permission, approvalVersion) {
     nativeLabel,
   ].join(' · ');
   const policyText = [
-    '调度器策略',
-    knownMode ? approvalModeLabel(mode, approvalVersion) : APPROVAL_MODE_MISSING,
+    '审批规则',
+    knownMode ? mode + '（' + approvalModeLabel(mode, approvalVersion).replace('（旧版）','，旧版') + '）' : APPROVAL_MODE_MISSING,
   ].join(' · ');
   return {
     permission: {
@@ -288,7 +288,7 @@ export function waitingStages(approvals) {
   if (!Array.isArray(approvals)) return [];
   const waiting = new Set();
   for (const entry of approvals) {
-    if (entry && entry.outcome === 'pending' && (entry.stage === 'lead' || entry.stage === 'user')) {
+    if (entry && entry.risk !== 'high' && entry.outcome === 'pending' && (entry.stage === 'lead' || entry.stage === 'user')) {
       waiting.add(entry.stage);
     }
   }
@@ -307,6 +307,13 @@ export function approvalSummary(approvals) {
         (entry.stage === 'lead' || entry.stage === 'user')) waiting[entry.stage]++;
   }
   return {total: list.length, by, waiting, highDenied};
+}
+
+// Present unresolved historical steps without inventing a final decision.
+export function visibleApprovals(records,job) {
+  if (!records) return records;
+  const stopped=job.status!=='running' || job.cancelling;
+  return records.map(r=>r.outcome==='pending' && (stopped || r.risk==='high') ? {...r,stage:'closed',outcome:'inactive'} : r);
 }
 
 export function approvalStatus(approval) {

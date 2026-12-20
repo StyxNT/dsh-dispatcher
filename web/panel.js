@@ -1,6 +1,6 @@
 import {setupSplitter} from './splitter.mjs';
 import {phase,group,viewOf,parentOf} from './filter.mjs';
-import {approvalSummary,approvalStatus,APPROVAL_ACTOR_LABELS,APPROVAL_STAGE_LABELS,approvalModeLabel,approvalModeTitle,isApprovalMode,isLegacyApproval,approvalBadges,leadLabel} from './approvals.mjs';
+import {visibleApprovals,approvalSummary,approvalStatus,APPROVAL_ACTOR_LABELS,APPROVAL_STAGE_LABELS,approvalModeLabel,approvalModeTitle,isApprovalMode,isLegacyApproval,approvalBadges,leadLabel} from './approvals.mjs';
 const $=id=>document.getElementById(id);
 const labels={running:'运行中',pending:'待验收',accepted:'已通过',revise:'待返工',
   interrupted:'已中断',cancelled:'已停止',failed:'失败',timeout:'已超时'};
@@ -384,6 +384,13 @@ function activityCard(j,activity,previous){
 }
 const targetLabels={'workspace-write':'申请工作区写入','danger-full-access':'申请单次完全访问'};
 const riskLabels={low:'低风险',medium:'中风险',high:'高风险'};
+const detailValue=value=>typeof value==='string'&&value.trim()?value:'未记录';
+const decisionValue=value=>value==='allow'?'建议允许':value==='deny'?'建议拒绝':'未记录';
+const verdictLabel=r=>{
+ if(r.outcome==='inactive')return '已停止受理 · 无最终裁决';
+ const status=approvalStatus(r), actor=APPROVAL_ACTOR_LABELS[r.by];
+ return r.outcome==='pending'||!actor?status:actor+' · '+status;
+};
 const historyLabels={
  start:'DSH 开始自动审查',auto_allow:'DSH 建议允许',auto_ask:'DSH 未自动放行，交主代理复核',
  auto_deny:'DSH 判定高风险，拒绝执行',lead_wait:'等待主代理复核',escalate:'主代理转交用户确认',
@@ -412,6 +419,19 @@ function historySteps(r,mode,approvalVersion){
    steps.append(item);
  }
  return steps;
+}
+function approvalDetail(r,mode,approvalVersion,hasSteps){
+ const box=el('div','approvalDetail');
+ const facts=el('dl','approvalFacts');
+ const line=(label,value)=>facts.append(el('dt','',label),el('dd','',value));
+ line('操作摘要',detailValue(r.operation));
+ line('AI 建议',decisionValue(r.decision));
+ line('DSH 拒绝原因',r.decision==='allow'?'不适用':r.decision==='deny'&&!r.reason?'未提供或已隐藏':detailValue(r.reason));
+ line('最终裁决',verdictLabel(r));
+ box.append(facts,el('div','approvalProcessTitle','审批过程'));
+ if(hasSteps)box.append(historySteps(r,mode,approvalVersion));
+ else box.append(el('p','historyNote','未记录'));
+ return box;
 }
 function approvalEmptyNote(mode,approvalVersion,unavailable){
  if(unavailable)return '本轮审批历史不可用，无法确认是否产生过审批记录。';
@@ -442,7 +462,7 @@ function approvalCard(records,previous,tokens,mode,unavailable,approvalVersion){
    box.append(head,el('p','historyNote',approvalEmptyNote(mode,approvalVersion,unavailable)));
    return box;
  }
- const hasHistory=!!list[0]?.steps;
+ const hasHistory=list.some(r=>Array.isArray(r.steps));
  const opened=new Map(Array.from(previous?.querySelectorAll('.reviewCall')||[],n=>[n.dataset.index,n.open]));
  const head=el('summary');
  head.append('权限审批',el('span','',(!hasHistory&&summary.total===80?'最近 ':'')+summary.total+' 条'));
@@ -465,7 +485,10 @@ function approvalCard(records,previous,tokens,mode,unavailable,approvalVersion){
  if(!hasHistory)box.append(el('p','historyNote',unavailable?'本轮历史不可用，仅显示最近的审批状态。':'旧版记录仅保留最后状态，未记录中间步骤。'));
  for(let i=list.length-1;i>=0;i--){
    const r=list[i];
-   const row=el(hasHistory?'summary':'div','approvalRow '+(r.outcome||''));
+   const call=el('details','reviewCall');
+   call.dataset.index=String(i);
+   call.open=opened.get(String(i))??(list.length===1 || r.stage==='lead' || r.stage==='user');
+   const row=el('summary','approvalRow '+(r.outcome||''));
    const stamp=el('time','',time(r.updated));
    if(typeof r.updated==='string')stamp.dateTime=r.updated;
    stamp.title='更新 '+r.updated+' · 创建 '+r.at;
@@ -476,16 +499,13 @@ function approvalCard(records,previous,tokens,mode,unavailable,approvalVersion){
    if(target)name.append(el('span','risk',target));
    const risk=riskLabels[r.risk];
    if(risk)name.append(el('span','risk',risk));
-   const state=el('span','approvalState '+(r.outcome||''),r.stage==='closed' ? (APPROVAL_ACTOR_LABELS[r.by]||'')+' · '+approvalStatus(r) : approvalStatus(r));
+   const state=el('span','approvalState '+(r.outcome||''),r.stage==='closed' ? verdictLabel(r) : approvalStatus(r));
    state.title='阶段：'+(APPROVAL_STAGE_LABELS[r.stage]||r.stage||'未知')+' · 处理者：'+(APPROVAL_ACTOR_LABELS[r.by]||r.by||'未知');
-   row.append(stamp,name,state);
-   if(hasHistory){
-     const call=el('details','reviewCall');
-     call.dataset.index=String(i);
-     call.open=opened.get(String(i))??(list.length===1 || r.stage==='lead' || r.stage==='user');
-     call.append(row,historySteps(r,mode,approvalVersion));
-     rows.append(call);
-   }else rows.append(row);
+   const toggle=el('span','approvalToggle');
+   toggle.append(el('span','toggleClosed','查看详情'),el('span','toggleOpen','收起'));
+   row.append(stamp,name,state,toggle);
+   call.append(row,approvalDetail(r,mode,approvalVersion,Array.isArray(r.steps)));
+   rows.append(call);
  }
  box.append(rows);
  return box;
@@ -508,7 +528,8 @@ async function loadDialogue(path,j,v){
    if(j.activityError||j.activityVersion&&!d.activity)cards.push(el('p','missing','部分过程记录不可用，工具摘要和报告仍可查看。'));
    const previous=area.querySelector('.approvals');
    const scroll=previous?.querySelector('.approvalList')?.scrollTop||0;
-   const approvals=approvalCard(d.approvalHistory||j.approvals,previous,j.reviewTokens,j.approval,d.historyUnavailable,j.approvalVersion);
+   const visible=visibleApprovals(d.approvalHistory||j.approvals,j);
+   const approvals=approvalCard(visible,previous,j.reviewTokens,j.approval,d.historyUnavailable,j.approvalVersion);
    if(approvals)cards.push(approvals);
    cards.push(messageCard('DSH',d.reply?'执行报告':waiting?'执行中':(labels[phase(j)]||'未返回'),j.finished,
      d.reply,d.replyTruncated,waiting?(j.cancelling?'正在停止任务…':'等待 DSH 返回下一步…'):'本轮没有收到最终回复。'));

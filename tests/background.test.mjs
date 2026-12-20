@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
-import {mkdirSync,mkdtempSync,rmSync,writeFileSync,existsSync} from 'node:fs';
+import {spawnSync,execFileSync} from 'node:child_process';
+import {readFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -135,6 +135,11 @@ test('concurrent requests keep independent notices across unrelated journal upda
   request(true);
   assert.equal((await check('--cursor',initial.cursor)).reason,'idle');
   const second=request(false);
+  const pending=join(dir,'pending-'+second+'.json');
+  const snapshot=readFileSync(pending);
+  writeFileSync(pending,'{');
+  await assert.rejects(check('--cursor',initial.cursor),/Cannot read pending/);
+  writeFileSync(pending,snapshot);
   const batch=await check('--cursor',initial.cursor);
   assert.deepEqual(batch.events.map(e=>e.requestId),[second]);
   assert.equal((await check()).events.length,2);
@@ -211,4 +216,31 @@ test('graded high verdict is rejected automatically without any approval event',
   assert.equal(result.approvals[0].risk,'high');
   assert.equal(result.approvals[0].by,'auto');
   assert.equal(result.approvals[0].outcome,'rejected');
+});
+
+test('overlapping writes to the same path stay in separate worktrees across resume',t=>{
+  const {call,start,home}=setup(t);
+  const repo=join(home,'示例');
+  const git=(...args)=>execFileSync('git',args,{cwd:repo,stdio:'pipe'});
+  git('init','-q');
+  writeFileSync(join(repo,'a.txt'),'base');
+  git('add','a.txt');
+  git('-c','user.name=Fixture','-c','user.email=example@example.invalid','commit','-qm','base');
+  const options={role:'implement',scope:['a.txt'],approval:'strict'};
+  start('slow','hang edit:',options);
+  start('fast','edit:',options);
+  assert.equal(call(['wait','fast','--timeout','8']).events[0].type,'completed');
+  const slow=call(['status','slow']);
+  const fast=call(['result','fast']);
+  assert.equal(slow.status,'running');
+  assert.notEqual(slow.cwd,fast.cwd);
+  assert.equal(slow.base,fast.base);
+  call(['resume','fast','--background'],'edit:');
+  assert.equal(call(['wait','fast','--timeout','8']).events[0].attempt,2);
+  assert.equal(readFileSync(join(fast.cwd,'a.txt'),'utf8'),'second');
+  assert.equal(readFileSync(join(slow.cwd,'a.txt'),'utf8'),'base');
+  assert.equal(readFileSync(join(repo,'a.txt'),'utf8'),'base');
+  call(['cancel','slow']);
+  assert.equal(call(['wait','slow','--timeout','8']).events[0].type,'cancelled');
+  assert.equal(call(['status','fast']).status,'reported');
 });

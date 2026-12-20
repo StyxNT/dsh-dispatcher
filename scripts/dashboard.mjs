@@ -1,3 +1,4 @@
+import {attachDetails} from './approval-detail.mjs';
 import {createServer} from 'node:http';
 import {createHash} from 'node:crypto';
 import {readFileSync, readdirSync, existsSync, writeFileSync, realpathSync, lstatSync} from 'node:fs';
@@ -103,7 +104,7 @@ function view(j, detail=false) {
     if (['sandbox','tiered','graded','supervised','strict'].includes(j.approval)) row.approval=j.approval;
     if (Number.isSafeInteger(j.historyVersion) && j.historyVersion>0) row.historyVersion=j.historyVersion;
     if (Array.isArray(j.approvals)) row.approvals=sanitizeApprovals(j.approvals);
-  } else if (Array.isArray(j.approvals)) {
+  } else if (status==='running' && !cancelling && Array.isArray(j.approvals)) {
     const waiting=waitingStages(sanitizeApprovals(j.approvals));
     if (waiting.length) row.approvalWaiting=waiting;
   }
@@ -133,8 +134,10 @@ function dialogue(job,id,round) {
     try {
       const journal=readFileSync(join(root,id,'approval-history-'+attempt+'.jsonl'),'utf8');
       const lines=journal.split('\n').slice(0,job.historyVersion);
-      const history=approvalHistory(lines.map(line=>JSON.parse(line)));
+      const events=lines.map(line=>JSON.parse(line));
+      const history=approvalHistory(events);
       if (history.reduce((n,r)=>n+r.steps.length,0)!==job.historyVersion) throw Error('Incomplete history');
+      attachDetails(history,events);
       result.approvalHistory=history;
     } catch { result.historyUnavailable=true; }
   }

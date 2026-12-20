@@ -4,6 +4,7 @@ import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync } from 'nod
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
+  visibleApprovals,
   MAX_APPROVALS,
   APPROVAL_VERSION,
   sanitizeApprovals,
@@ -385,7 +386,7 @@ test('approvalBadges renders compact DSH sandbox and scheduler policy badges by 
   assert.equal(sandbox.permission.mode, 'sandbox');
   assert.equal(sandbox.permission.permission, 'read-only');
   assert.equal(sandbox.permission.unknown, false);
-  assert.equal(sandbox.policy.text, '调度器策略 · 仅审提权（旧版）');
+  assert.equal(sandbox.policy.text, '审批规则 · sandbox（仅审提权，旧版）');
   assert.equal(sandbox.review.text, 'DSH 自动审查 · 关闭');
   assert.match(sandbox.policy.title, /受限沙箱/);
   assert.match(sandbox.policy.title, /原生 ask/);
@@ -396,14 +397,14 @@ test('approvalBadges renders compact DSH sandbox and scheduler policy badges by 
 
   const strict = approvalBadges('strict', 'workspace-write', 2);
   assert.equal(strict.permission.text, 'DSH 沙箱 · 工作区内修改 · 禁止提权');
-  assert.equal(strict.policy.text, '调度器策略 · 仅沙箱');
+  assert.equal(strict.policy.text, '审批规则 · strict（仅沙箱）');
   assert.equal(strict.review.text, 'DSH 自动审查 · 关闭');
   assert.match(strict.policy.title, /禁止提权/);
   assert.match(strict.policy.title, /不转交/);
 
   const tiered = approvalBadges('tiered', 'workspace-write', 2);
   assert.equal(tiered.permission.text, 'DSH 沙箱 · 工作区内修改 · 提权需申请');
-  assert.equal(tiered.policy.text, '调度器策略 · 分级审批');
+  assert.equal(tiered.policy.text, '审批规则 · tiered（分级审批）');
   assert.equal(tiered.review.text, 'DSH 自动审查 · 仅提权');
   assert.match(tiered.policy.title, /分级审批，默认/);
   assert.match(tiered.policy.title, /仅原生提权请求触发 DSH AI/);
@@ -414,12 +415,12 @@ test('approvalBadges renders compact DSH sandbox and scheduler policy badges by 
   assert.doesNotMatch(JSON.stringify(tiered), /旧版/);
 
   const graded = approvalBadges('graded', 'workspace-write', 2);
-  assert.equal(graded.policy.text, '调度器策略 · 逐次分级');
+  assert.equal(graded.policy.text, '审批规则 · graded（逐次分级）');
   assert.equal(graded.review.text, 'DSH 自动审查 · 每次调用');
   assert.match(graded.review.title, /高风险或异常拦截/);
   const supervised = approvalBadges('supervised', 'read-only', 2);
   assert.equal(supervised.permission.text, 'DSH 沙箱 · 仅可查看 · 提权需申请');
-  assert.equal(supervised.policy.text, '调度器策略 · 逐次确认');
+  assert.equal(supervised.policy.text, '审批规则 · supervised（逐次确认）');
   assert.equal(supervised.review.text, 'DSH 自动审查 · 每次调用');
   assert.match(supervised.policy.title, /每次工具调用（含原生提权）/);
   assert.match(supervised.policy.title, /DSH AI/);
@@ -428,7 +429,7 @@ test('approvalBadges renders compact DSH sandbox and scheduler policy badges by 
   assert.doesNotMatch(JSON.stringify(supervised), /旧版/);
   for (const badge of [sandbox, strict, tiered, supervised]) {
     assert.match(badge.permission.text, /^DSH 沙箱 · /);
-    assert.match(badge.policy.text, /^调度器策略 · /);
+    assert.match(badge.policy.text, /^审批规则 · /);
     assert.doesNotMatch(JSON.stringify(badge), /主代理宿主/);
   }
 
@@ -437,7 +438,7 @@ test('approvalBadges renders compact DSH sandbox and scheduler policy badges by 
       const legacy = approvalBadges(mode, 'workspace-write', legacyVersion);
       assert.equal(legacy.permission.text, 'DSH 沙箱 · 工作区内修改 · 禁止提权');
       assert.equal(legacy.policy.text,
-        '调度器策略 · ' + label + '（旧版）');
+        '审批规则 · ' + mode + '（' + label + '，旧版）');
       assert.equal(legacy.review.text, 'DSH 自动审查 · 每次调用');
       assert.match(legacy.policy.title, /旧版/);
       assert.match(legacy.permission.title, /旧版/);
@@ -455,7 +456,7 @@ test('approvalBadges renders compact DSH sandbox and scheduler policy badges by 
   assert.equal(missing.permission.mode, 'unknown');
   assert.equal(missing.permission.permission, 'unknown');
   assert.equal(missing.permission.unknown, true);
-  assert.equal(missing.policy.text, '调度器策略 · 审批模式未记录');
+  assert.equal(missing.policy.text, '审批规则 · 审批模式未记录');
   assert.equal(missing.review.text, 'DSH 自动审查未记录');
   assert.equal(missing.policy.title, '本轮审批模式未记录，不推断沙箱、原生策略或 DSH 自动审查范围');
   assert.equal(missing.policy.mode, 'unknown');
@@ -465,12 +466,12 @@ test('approvalBadges renders compact DSH sandbox and scheduler policy badges by 
   assert.equal(noPermission.permission.text, 'DSH 沙箱 · 权限未记录 · 提权需申请');
   assert.equal(noPermission.permission.permission, 'unknown');
   assert.equal(noPermission.permission.unknown, true);
-  assert.equal(noPermission.policy.text, '调度器策略 · 分级审批');
+  assert.equal(noPermission.policy.text, '审批规则 · tiered（分级审批）');
   assert.equal(noPermission.review.text, 'DSH 自动审查 · 仅提权');
   const noMode = approvalBadges('full', 'read-only');
   assert.equal(noMode.permission.text, 'DSH 沙箱 · 仅可查看 · 原生策略未记录');
   assert.equal(noMode.permission.mode, 'unknown');
-  assert.equal(noMode.policy.text, '调度器策略 · 审批模式未记录');
+  assert.equal(noMode.policy.text, '审批规则 · 审批模式未记录');
   assert.equal(noMode.review.text, 'DSH 自动审查未记录');
   assert.equal(noMode.policy.unknown, true);
 
@@ -605,7 +606,7 @@ test('dashboard exposes sanitized approvals in detail/round views and only waiti
     entry({id: uuid(6), tool: 'auto_tool', stage: 'auto', outcome: 'pending', by: 'auto'}),
     null,
   ];
-  const approvalDir = writeTask('approval-task', {approvalVersion:2, approvals: currentRecords});
+  const approvalDir = writeTask('approval-task', {status:'running',pid:process.pid,approvalVersion:2, approvals: currentRecords});
   writeFileSync(join(approvalDir, 'round-1.json'), JSON.stringify({
     id: 'approval-task', status: 'reported', started: '2025-01-01T00:00:00.000Z',
     approvals: [entry({id: uuid(20), tool: 'round_tool', stage: 'user', outcome: 'pending', by: 'auto',
@@ -773,8 +774,76 @@ test('panel keeps target and risk together, shows history steps and explains emp
   assert.match(panel, /approvalEmptyNote\(mode,approvalVersion,unavailable\)/);
   assert.match(panel, /本轮无审批记录/);
   assert.match(panel, /本轮审批历史不可用/);
-  assert.match(panel, /approvalCard\(d\.approvalHistory\|\|j\.approvals,previous,j\.reviewTokens,j\.approval,d\.historyUnavailable,j\.approvalVersion\)/);
+  assert.match(panel, /approvalCard\(visible,previous,j\.reviewTokens,j\.approval,d\.historyUnavailable,j\.approvalVersion\)/);
   assert.match(css, /\.approvalsEmpty\b/);
   assert.match(css, /\.approvalNone\b/);
   assert.match(css, /\.reviewSteps \.stepMeta\b/);
+});
+
+test('panel adds a clickable detail toggle and shows redacted operation, advice, reason, verdict and process', () => {
+  const panel = readFileSync(new URL('../web/panel.js', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../web/style.css', import.meta.url), 'utf8');
+  assert.match(panel, /const detailValue=value=>typeof value==='string'&&value\.trim\(\)\?value:'未记录'/);
+  assert.match(panel, /const decisionValue=value=>value==='allow'\?'建议允许':value==='deny'\?'建议拒绝':'未记录'/);
+  assert.match(panel, /function approvalDetail\(r,mode,approvalVersion,hasSteps\)/);
+  assert.match(panel, /line\('操作摘要',detailValue\(r\.operation\)\)/);
+  assert.match(panel, /line\('AI 建议',decisionValue\(r\.decision\)\)/);
+  assert.match(panel, /line\('DSH 拒绝原因',.*detailValue\(r\.reason\)\)/);
+  assert.match(panel, /line\('最终裁决',verdictLabel\(r\)\)/);
+  assert.match(panel, /el\('div','approvalProcessTitle','审批过程'\)/);
+  assert.match(panel, /historySteps\(r,mode,approvalVersion\)/);
+  assert.match(panel, /el\('p','historyNote','未记录'\)/);
+  assert.match(panel, /const call=el\('details','reviewCall'\)/);
+  assert.match(panel, /const row=el\('summary','approvalRow '\+\(r\.outcome\|\|''\)\)/);
+  assert.match(panel, /const toggle=el\('span','approvalToggle'\)/);
+  assert.match(panel, /toggle\.append\(el\('span','toggleClosed','查看详情'\),el\('span','toggleOpen','收起'\)\)/);
+  assert.match(panel, /row\.append\(stamp,name,state,toggle\)/);
+  assert.match(panel, /call\.open=opened\.get\(String\(i\)\)\?\?\(list\.length===1 \|\| r\.stage==='lead' \|\| r\.stage==='user'\)/);
+  assert.doesNotMatch(panel, /<button[^>]*approval/i);
+  assert.doesNotMatch(panel, /innerHTML|insertAdjacentHTML|outerHTML/);
+  assert.match(css, /\.approvalDetail\b/);
+  assert.match(css, /\.approvalFacts\b/);
+  assert.match(css, /\.approvalProcessTitle\b/);
+  assert.match(css, /\.approvalToggle\b/);
+  assert.match(css, /\.reviewCall\[open\]>summary \.approvalToggle \.toggleOpen\{display:inline\}/);
+  assert.match(css, /@container \(max-width:530px\)\{[\s\S]*\.approvalRow\{grid-template-columns:58px minmax\(0,1fr\) auto auto/);
+  assert.match(css, /\.approvalDetail\{padding-left:0\}/);
+});
+
+test('approvalHistory keeps redacted detail fields out of the shared public conversion', () => {
+  const historyAt = '2025-02-03T04:05:07.000Z';
+  const raw = entry({
+    id: uuid(33),
+    updated: historyAt,
+    event: 'native_ask',
+    operation: 'OPERATION_DETAIL',
+    decision: 'allow',
+    reason: 'REASON_DETAIL',
+  });
+  const history = approvalHistory([raw]);
+  assert.equal(history.length, 1);
+  assert.equal('operation' in history[0], false);
+  assert.equal('decision' in history[0], false);
+  assert.equal('reason' in history[0], false);
+  const serialized = JSON.stringify(history);
+  for (const hidden of ['OPERATION_DETAIL', 'REASON_DETAIL', 'decision']) {
+    assert.equal(serialized.includes(hidden), false, hidden);
+  }
+});
+
+test('inactive approvals retain history without live reminders',()=>{
+  const rows=[{stage:'lead',outcome:'pending',steps:[{event:'lead_wait'}]}];
+  for(const job of [{status:'interrupted'},{status:'running',cancelling:true},{status:'failed'}]){
+    const view=visibleApprovals(rows,job);
+    assert.equal(view[0].outcome,'inactive');
+    assert.deepEqual(view[0].steps,rows[0].steps);
+    assert.equal(approvalSummary(view).waiting.lead,0);
+  }
+  assert.equal(approvalSummary(visibleApprovals(rows,{status:'running'})).waiting.lead,1);
+});
+
+test('historical high-risk requests cannot produce actionable reminders',()=>{
+  const rows=[{stage:'lead',risk:'high',outcome:'pending'}];
+  assert.deepEqual(waitingStages(rows),[]);
+  assert.equal(visibleApprovals(rows,{status:'running'})[0].outcome,'inactive');
 });

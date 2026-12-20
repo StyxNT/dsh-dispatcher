@@ -50,11 +50,12 @@ export async function reviewer(ctx) {
           assembler.push(chunk);
           yield chunk;
         }
-        // Keep only the risk and decision enums. The bundle validates the complete
+        // Capture the optional public denial reason. The bundle validates the complete
         // answer, including duplicate keys and permitted decision pairs.
-        const {risk,decision} = JSON.parse(assembler.blocks().at(-1).text);
+        const {risk,decision,reason} = JSON.parse(assembler.blocks().at(-1).text);
         state.risk = risk;
         state.decision = decision;
+        if(decision==='deny' && typeof reason==='string' && reason.length<=8192) state.reason=reason;
       }
     }
   });
@@ -77,7 +78,7 @@ export async function apply(ctx) {
   const confined = exec => exec.agent && !exec.signal.aborted &&
     ctx.permissionPresets.permissionState(exec.agent.session).sandbox === expected &&
     ctx.approval.overrideOf(exec.agent.session) === 'never';
-  const cleared = new WeakSet();
+  const cleared = new WeakMap();
   const waiting = new Map();
   process.on('message', message => {
     if (message?.type === 'decision') waiting.get(message.id)?.(message.allow === true);
@@ -88,13 +89,17 @@ export async function apply(ctx) {
   });
   process.channel.unref();
   const deny = {kind:'deny',reason:'Dispatcher review did not authorize this action. Stop and report the blocker.'};
-  ctx.tools.guard(exec => !confined(exec) || !cleared.delete(exec) ? deny.reason : undefined);
+  ctx.tools.guard(exec => {
+    const snapshot=cleared.get(exec);
+    if (!cleared.delete(exec) || !confined(exec) || snapshot!==JSON.stringify(exec.arguments)) return deny.reason;
+  });
   ctx.on('tools/pre-execute', async (exec, next) => {
     if (!confined(exec)) return deny;
+    const snapshot=JSON.stringify(exec.arguments);
     // DSH checks PTC inner calls separately. Only the outer transport is exempt.
     if (exec.parent === undefined && exec.name === 'run_code') {
       if (exec.arguments?.sandbox_permissions != null) return deny;
-      cleared.add(exec);
+      cleared.set(exec,snapshot);
       return next();
     }
     const id = randomUUID();
@@ -103,9 +108,8 @@ export async function apply(ctx) {
     const state = {};
     try { risk = await classify(exec,state); } catch { /* fail closed */ }
     const forced = process.env.DISPATCH_REVIEW_ALL === '1';
-    const hard = risk === 'high' || risk === 'error' || exec.arguments?.sandbox_permissions != null;
-    // Send arguments only for calls that actually need a person or lead.
-    const ask = !hard && (forced || state.decision === 'deny');
+    const hard = snapshot!==JSON.stringify(exec.arguments) || risk === 'high' || risk === 'error' || exec.arguments?.sandbox_permissions != null;
+
     const allowed = await new Promise(resolve => {
       const cancel = () => {
         process.send({type:'withdraw',id});
@@ -119,11 +123,12 @@ export async function apply(ctx) {
       waiting.set(id,finish);
       if (exec.signal.aborted) return cancel();
       exec.signal.addEventListener('abort',cancel,{once:true});
-      const action = ask ? JSON.stringify(exec.arguments) : undefined;
-      process.send({type:'verdict',id,risk,hard,decision:state.decision,tokens:state.tokens,action: action?.length <= 4096 ? action : undefined});
+      const ask = !hard && (forced || state.decision === 'deny');
+      const action = ask || process.env.DISPATCH_DETAILS==='1' ? snapshot : undefined;
+      process.send({type:'verdict',id,risk,hard,decision:state.decision,reason:state.reason,tokens:state.tokens,action: action?.length <= 4096 ? action : undefined});
     });
-    if (!allowed || hard || !confined(exec)) return deny;
-    cleared.add(exec);
+    if (!allowed || hard || !confined(exec) || snapshot!==JSON.stringify(exec.arguments)) return deny;
+    cleared.set(exec,snapshot);
     return next();
   }, {prepend:true});
   process.send({type:'ready'});

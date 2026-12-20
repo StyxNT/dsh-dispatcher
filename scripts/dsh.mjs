@@ -5,6 +5,7 @@ import { isAbsolute, join, dirname } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { createApprovals, usesNative } from './approvals.mjs';
+import { sanitizeEntry } from './dialogue.mjs';
 import { createTracker } from './events.mjs';
 
 export const home = process.env.DISPATCHER_HOME || (process.platform === 'win32'
@@ -16,10 +17,10 @@ export function runtime() {
   const cli = process.env.DSH_CLI;
   const exe = process.env.DSH_DESKTOP_EXE || (!cli && existsSync(config)
     ? JSON.parse(readFileSync(config, 'utf8')).exe : null);
-  const env = { ...process.env };
-  for (const key of Object.keys(env)) {
-    if (/^(CODEX_THREAD_ID$|GH_|GITHUB_|GIT_|OPENAI_|ANTHROPIC_|AWS_|AZURE_|NPM_TOKEN|NODE_OPTIONS|ELECTRON_RUN_AS_NODE|DISPATCHER_)/i.test(key)) delete env[key];
-  }
+  // Keep discovery, locale and OS essentials. Project credentials and arbitrary
+  // host variables are not part of the worker's execution contract.
+  const allowed=/^(PATH|PATHEXT|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|USERPROFILE|HOME|HOMEDRIVE|HOMEPATH|USERNAME|USER|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES(?:\(X86\))?|PROGRAMW6432|PROCESSOR_ARCHITECTURE|PSMODULEPATH|LANG|LC_ALL|LC_CTYPE|TZ|TERM|SHELL|XDG_(CONFIG|DATA|STATE|CACHE|RUNTIME)_(HOME|DIR))$/i;
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key])=>allowed.test(key)));
   if (exe) {
     if (!isAbsolute(exe) || !existsSync(exe)) throw Error('Desktop executable missing. Check desktop.json');
     const entry = join(dirname(exe), 'resources', 'app.asar', 'dsh', 'node_modules',
@@ -88,7 +89,7 @@ export async function execute(rt, job, prompt, publish, cancelled, activity) {
   if (job.session) args.push('--session-id', job.session);
   args.push('-');
   const proc = spawn(rt.bin, args, {
-    env: {...rt.env,DISPATCH_BRIDGE:native?job.approval:'',DISPATCH_REVIEW_ALL:job.approval==='supervised'?'1':'0'},
+    env: {...rt.env,DISPATCH_DETAILS:activity?'1':'0',DISPATCH_BRIDGE:native?job.approval:'',DISPATCH_REVIEW_ALL:job.approval==='supervised'?'1':'0'},
     cwd: job.cwd, windowsHide: true, shell: false,
     stdio: review ? ['pipe','pipe','pipe','ipc'] : ['pipe','pipe','pipe']
   });
@@ -120,7 +121,7 @@ export async function execute(rt, job, prompt, publish, cancelled, activity) {
     abort('failed');
   }
   const broker = review && createApprovals({
-    dir,job,publish,cancelled:()=>!!stop || cancelled(),
+    dir,job,publish,details:!!activity,cancelled:()=>!!stop || cancelled(),
     send:m=>proc.send(m,err=>{if(err && !stop) failReview();})
   });
   if (review) {
@@ -168,7 +169,7 @@ export async function execute(rt, job, prompt, publish, cancelled, activity) {
     }
     job.exitCode = await closed;
     if (!ready) fault = 'Review plugin not ready. No assignment sent.';
-    if (review && job.approvals.some(r=>r.outcome==='error' || r.outcome==='pending'))
+    if (review && broker.incomplete())
       fault = 'Incomplete or failed DSH tool review';
     job.reason = final?.reason?.kind ?? null;
     if (stop || fault || job.exitCode !== 0 || !opened || final?.sessionId !== job.session ||
@@ -178,8 +179,9 @@ export async function execute(rt, job, prompt, publish, cancelled, activity) {
       return;
     }
     job.status = 'reported';
-    job.answer = clean(final.text).slice(0, 32000);
-    job.truncated = final.text.length > 32000;
+    const reply=sanitizeEntry(final.text);
+    job.answer = reply.text;
+    job.truncated = reply.truncated;
   } finally {
     if (proc.exitCode === null && !proc.signalCode && proc.pid) proc.kill('SIGKILL');
     await closed;
