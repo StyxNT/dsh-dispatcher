@@ -1,9 +1,10 @@
 import { fileURLToPath } from 'node:url';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, dirname } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { createApprovals } from './approvals.mjs';
 import { createTracker } from './events.mjs';
 
 export const home = process.env.DISPATCHER_HOME || (process.platform === 'win32'
@@ -49,7 +50,9 @@ export function doctor(rt) {
   for (const flag of ['--json', '--session-id', '--permission-mode', '--approval-policy']) {
     if (!help.includes(flag)) throw Error('Headless missing ' + flag);
   }
-  return { source: rt.source, version, headless: true };
+  return { source: rt.source, version, headless: true,
+    defaultApproval: rt.source==='desktop'?'tiered':'strict',
+    pinnedReviewVersion: '0.3.0-rc.4' };
 }
 
 export function clean(text) {
@@ -61,12 +64,26 @@ export function clean(text) {
 // Keep the worker's local transcript separate from status and tool metadata.
 export async function execute(rt, job, prompt, publish, cancelled, activity) {
   const track = createTracker(job);
-  const args = [...rt.args, ...headless, '--json', '--permission-mode', job.permission,
+  const review = job.approval && job.approval !== 'strict';
+  const dir = join(home,'tasks',job.id);
+  const flags = [...headless];
+  if (review) {
+    if (!['read-only','workspace-write'].includes(job.permission) ||
+        job.permission !== (job.base?'workspace-write':'read-only')) throw Error('Invalid role sandbox');
+    if (!['desktop','node'].includes(rt.source)) throw Error('Review requires a compatible desktop runtime');
+    const patch = join(dir,'review-'+job.attempt+'.yml');
+    const plugin = new URL('./review-plugin.mjs',import.meta.url).href;
+    writeFileSync(patch,readFileSync(flags[2],'utf8')+'\n- insert:\n    - id: dispatcher-review\n      name: '+JSON.stringify(plugin)+'\n',{flag:'wx',mode:0o600});
+    flags[2] = patch;
+  }
+  const args = [...rt.args, ...flags, '--json', '--permission-mode', job.permission,
     '--approval-policy', 'never'];
   if (job.session) args.push('--session-id', job.session);
   args.push('-');
   const proc = spawn(rt.bin, args, {
-    env: rt.env, cwd: job.cwd, windowsHide: true, shell: false, stdio: ['pipe','pipe','pipe']
+    env: {...rt.env,DISPATCH_REVIEW_ALL:job.approval==='supervised'?'1':'0'},
+    cwd: job.cwd, windowsHide: true, shell: false,
+    stdio: review ? ['pipe','pipe','pipe','ipc'] : ['pipe','pipe','pipe']
   });
   let stop, fault, final, opened = false, diagnostic = '';
   const closed = new Promise(resolve => {
@@ -90,10 +107,38 @@ export async function execute(rt, job, prompt, publish, cancelled, activity) {
   const interrupt = () => abort('cancelled');
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', interrupt);
-  const timer = setInterval(() => { if (cancelled()) interrupt(); }, 250);
+  let ready = !review, startup;
+  function failReview() {
+    fault = 'Approval channel failed. Check the pinned desktop version and plugin.';
+    abort('failed');
+  }
+  const broker = review && createApprovals({
+    dir,job,publish,cancelled:()=>!!stop || cancelled(),
+    send:m=>proc.send(m,err=>{if(err && !stop) failReview();})
+  });
+  if (review) {
+    startup = setTimeout(failReview,30000);
+    proc.on('message', m => {
+      if (stop) return;
+      try {
+        if (!ready) {
+          if (m?.type !== 'ready') return failReview();
+          ready = true;
+          clearTimeout(startup);
+          proc.stdin.end(prompt,'utf8');
+        } else broker.message(m);
+      } catch { failReview(); }
+    });
+  }
+  const timer = setInterval(() => {
+    if (cancelled()) return interrupt();
+    if (review && !stop) {
+      try { broker.poll(); } catch { failReview(); }
+    }
+  }, 250);
   const deadline = setTimeout(() => abort('timeout'), job.timeout * 1000);
   try {
-    proc.stdin.end(prompt, 'utf8');
+    if (!review) proc.stdin.end(prompt, 'utf8');
     for await (const line of lines) {
       if (!line.trim()) continue;
       let event;
@@ -115,6 +160,9 @@ export async function execute(rt, job, prompt, publish, cancelled, activity) {
       if (event.type === 'final') final = event;
     }
     job.exitCode = await closed;
+    if (!ready) fault = 'Review plugin not ready. No assignment sent.';
+    if (review && job.approvals.some(r=>r.outcome==='error' || r.outcome==='pending'))
+      fault = 'Incomplete or failed DSH tool review';
     job.reason = final?.reason?.kind ?? null;
     if (stop || fault || job.exitCode !== 0 || !opened || final?.sessionId !== job.session ||
         job.reason !== 'completed' || typeof final?.text !== 'string' || !final.text.trim()) {
@@ -128,7 +176,9 @@ export async function execute(rt, job, prompt, publish, cancelled, activity) {
   } finally {
     if (proc.exitCode === null && !proc.signalCode && proc.pid) proc.kill('SIGKILL');
     await closed;
+    clearTimeout(startup);
     clearInterval(timer); clearTimeout(deadline); clearTimeout(force);
     process.off('SIGINT', interrupt); process.off('SIGTERM', interrupt);
+    if (review) broker.end(stop==='timeout'?'expired':'cancelled');
   }
 }

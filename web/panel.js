@@ -1,5 +1,6 @@
 import {setupSplitter} from './splitter.mjs';
 import {phase,group,viewOf} from './filter.mjs';
+import {approvalSummary,approvalStatus,APPROVAL_ACTOR_LABELS,APPROVAL_STAGE_LABELS,approvalModeLabel,approvalModeTitle,isApprovalMode} from './approvals.mjs';
 const $=id=>document.getElementById(id);
 const labels={running:'运行中',pending:'待验收',accepted:'已通过',revise:'待返工',
   interrupted:'已中断',cancelled:'已停止',failed:'失败',timeout:'已超时'};
@@ -40,6 +41,10 @@ function duration(j){
 }
 
 function badge(j){return el('span','badge '+group(j),j.cancelling?'停止中':labels[phase(j)]||'未知')}
+function waitingLabel(stages){
+ const safe=Array.isArray(stages)?['lead','user'].filter(stage=>stages.includes(stage)):[];
+ return safe.length===2?'待主代理/用户':safe[0]==='lead'?'待主代理':safe[0]==='user'?'待用户':'';
+}
 async function api(path,opts={}){
  const r=await fetch('/api/tasks'+path,{...opts,headers:{'X-Dispatcher':'local',...opts.headers},signal:AbortSignal.timeout(9000)});
  if(!r.ok)throw Error(String(r.status));
@@ -55,6 +60,15 @@ const storage={
 };
 const stages=[['all','全部','total'],['running','运行中','running'],['pending','待验收','review'],['accepted','已通过','accepted'],['issues','需关注','issue']];
 setupSplitter(document.querySelector('.layout'), $('splitter'));
+const approvalModeBadge=el('span','approval-mode');
+$('name').after(approvalModeBadge);
+function showApprovalMode(mode){
+ const known=isApprovalMode(mode);
+ approvalModeBadge.textContent=approvalModeLabel(mode);
+ approvalModeBadge.title=approvalModeTitle(mode);
+ approvalModeBadge.dataset.mode=known?mode:'unknown';
+ approvalModeBadge.classList.toggle('unknown',!known);
+}
 function focusReader(active){
  const button=$('focus'), label=active?'退出专注':'专注阅读';
  document.body.classList.toggle('reading',active);
@@ -135,6 +149,12 @@ function renderList(){
    b.setAttribute('aria-current',String(j.id===selected));
    const name=names.get(j.workspaceId)||j.project;
    const title=el('strong','',j.title), project=el('span','repo',name);
+   const wait=waitingLabel(j.approvalWaiting);
+   if(wait){
+     const hint=el('span','approval-wait',wait);
+     hint.title=wait==='待主代理'?'等待主代理审批':wait==='待用户'?'等待用户审批':'等待主代理或用户审批';
+     title.prepend(hint);
+   }
    project.prepend(icon('folder'));
    const date=new Date(j.started).toLocaleDateString('zh-CN',{month:'numeric',day:'numeric'})+' '+time(j.started).slice(0,5);
    b.title=j.title+' · '+name+' · '+j.id;
@@ -215,6 +235,7 @@ function renderUsage(j){
    ['平均生成速度（估算）',speed],['缓存命中率',hit],
    ['缓存读取 / 可统计输入',fmt(u.cacheRead)+' / '+fmt(u.cacheInput)],
    ['上下文用量（估算）',used],['最近一步 / 预设窗口',fmt(u.context)+' / '+fmt(u.window)]];
+ if(j.reviewTokens!=null)pairs.push(['额外审查 Token（已报）',fmt(j.reviewTokens)]);
  $('usageData').replaceChildren(...pairs.flatMap(([key,n])=>[el('dt','',key),el('dd','',n)]));
 }
 function fill(j,latest){
@@ -225,6 +246,7 @@ function fill(j,latest){
   lastDetail=key;
   $('project').textContent=(names.get(j.workspaceId)||j.project)+'   /   '+roles[j.role]+(latest.attempt<=1?'   /   第 1 轮':'');
   $('name').textContent=j.title;
+  showApprovalMode(j.approval);
   $('badge').replaceChildren(badge(j));
   $('meta').textContent=j.id+'  ·  '+new Date(j.started).toLocaleString('zh-CN',{hour12:false})+(j.preset==='flash-max'?'  ·  DeepSeek Flash · max':'');
   $('stop').hidden=j.status!=='running'||!!round;
@@ -328,8 +350,77 @@ function activityCard(j,activity,previous){
  }
  return box;
 }
+const historyLabels={
+ start:'DSH 开始自动审查',auto_allow:'DSH 建议允许',auto_ask:'DSH 未自动放行，提交复核',
+ auto_deny:'DSH 判定高风险，拒绝执行',lead_wait:'等待主代理复核',escalate:'主代理转交用户确认',
+ blocked:'系统拦截额外沙箱权限申请',unsafe:'申请参数无法安全展示，已拒绝',
+ error:'审查或回执校验失败',expired:'审批超时，未放行',cancelled:'请求已取消'
+};
+function historySteps(r){
+ const steps=el('ol','reviewSteps');
+ for(const step of r.steps){
+   const item=el('li');
+   const t=el('time','',time(step.updated));
+   t.dateTime=step.updated;t.title=new Date(step.updated).toLocaleString('zh-CN');
+   let label=historyLabels[step.event];
+   if(['allow','deny'].includes(step.event)){
+     label=(step.by==='user'?'用户（主代理代录）':'主代理')+(step.event==='allow'?'批准本次调用':'拒绝本次调用');
+   }
+   if(step.event==='auto_allow' && r.by==='auto' && r.outcome==='allowed')label='DSH 自动批准本次调用';
+   item.append(t,el('span','',label));
+   steps.append(item);
+ }
+ return steps;
+}
+function approvalCard(records,previous,tokens,mode,unavailable){
+ const list=Array.isArray(records)?records.filter(r=>r&&typeof r==='object'):[];
+ if(!list.length)return null;
+ const box=el('details','approvals');
+ box.open=previous?.open===true;
+ const summary=approvalSummary(list);
+ const hasHistory=!!list[0]?.steps;
+ const opened=new Map(Array.from(previous?.querySelectorAll('.reviewCall')||[],n=>[n.dataset.index,n.open]));
+ const head=el('summary');
+ head.append('权限审批',el('span','',(!hasHistory&&summary.total===80?'最近 ':'')+summary.total+' 条'));
+ if(isApprovalMode(mode))head.append(el('span','',approvalModeLabel(mode)));
+ for(const stage of ['lead','user']){
+   const count=summary.waiting[stage];
+   if(count)head.append(el('span','approvalWait','等待'+(stage==='lead'?'主代理':'用户')+' '+count+' 项'));
+ }
+ const actors=['auto','lead','user','system'].filter(key=>summary.by[key]>0)
+   .map(key=>APPROVAL_ACTOR_LABELS[key]+' '+summary.by[key]);
+ if(actors.length)head.append(el('span','',actors.join(' · ')));
+ if(tokens!=null)head.append(el('span','',fmt(tokens)+' Token'));
+ box.append(head);
+ const rows=el('div','approvalList');
+ if(!hasHistory)box.append(el('p','historyNote',unavailable?'本轮历史不可用，仅显示最近的审批状态。':'旧版记录仅保留最后状态，未记录中间步骤。'));
+ for(let i=list.length-1;i>=0;i--){
+   const r=list[i];
+   const row=el(hasHistory?'summary':'div','approvalRow '+(r.outcome||''));
+   const stamp=el('time','',time(r.updated));
+   if(typeof r.updated==='string')stamp.dateTime=r.updated;
+   stamp.title='更新 '+r.updated+' · 创建 '+r.at;
+   const tool=typeof r.tool==='string'?r.tool:'';
+   const name=el('strong','',(Object.hasOwn(tools,tool)?tools[tool]:tool)||'未知工具');
+   name.title=tool;
+   const risk={low:'低风险',medium:'中风险',high:'高风险'}[r.risk];
+   if(risk)name.append(el('span','risk',risk));
+   const state=el('span','approvalState '+(r.outcome||''),r.stage==='closed' ? (APPROVAL_ACTOR_LABELS[r.by]||'')+' · '+approvalStatus(r) : approvalStatus(r));
+   state.title='阶段：'+(APPROVAL_STAGE_LABELS[r.stage]||r.stage||'未知')+' · 处理者：'+(APPROVAL_ACTOR_LABELS[r.by]||r.by||'未知');
+   row.append(stamp,name,state);
+   if(hasHistory){
+     const call=el('details','reviewCall');
+     call.dataset.index=String(i);
+     call.open=opened.get(String(i))??(list.length===1 || r.stage==='lead' || r.stage==='user');
+     call.append(row,historySteps(r));
+     rows.append(call);
+   }else rows.append(row);
+ }
+ box.append(rows);
+ return box;
+}
 async function loadDialogue(path,j,v){
- const key=JSON.stringify([j.id,j.attempt,j.status,j.finished,j.review,j.reviewedAt,j.activityVersion,j.events,j.cancelling]);
+ const key=JSON.stringify([j.id,j.attempt,j.status,j.finished,j.review,j.reviewedAt,j.activityVersion,j.events,j.cancelling,j.approvals,j.reviewTokens,j.historyVersion]);
  if(lastDialogue===key)return;
  const area=$('body');
  try{
@@ -344,6 +435,10 @@ async function loadDialogue(path,j,v){
    const activity=activityCard(j,d.activity,area.querySelector('.activity'));
    if(activity)cards.push(activity);
    if(j.activityError||j.activityVersion&&!d.activity)cards.push(el('p','missing','部分过程记录不可用，工具摘要和报告仍可查看。'));
+   const previous=area.querySelector('.approvals');
+   const scroll=previous?.querySelector('.approvalList')?.scrollTop||0;
+   const approvals=approvalCard(d.approvalHistory||j.approvals,previous,j.reviewTokens,j.approval,d.historyUnavailable);
+   if(approvals)cards.push(approvals);
    cards.push(messageCard('DSH',d.reply?'执行报告':waiting?'执行中':(labels[phase(j)]||'未返回'),j.finished,
      d.reply,d.replyTruncated,waiting?(j.cancelling?'正在停止任务…':'等待 DSH 返回下一步…'):'本轮没有收到最终回复。'));
    if(j.review && j.reviewedAt){
@@ -353,12 +448,13 @@ async function loadDialogue(path,j,v){
    }
    const top=area.scrollTop;
    area.replaceChildren(...cards);
+   if(approvals)approvals.querySelector('.approvalList').scrollTop=scroll;
    area.dataset.live=waiting?j.id:'';
    if(ended&&area.clientHeight<area.scrollHeight){
      const head=area.querySelector('.dsh');
      area.scrollTop+=head.getBoundingClientRect().top-area.getBoundingClientRect().top-12;
    }else area.scrollTop=follow&&waiting?area.scrollHeight:top;
-   if(d.request||!waiting)lastDialogue=key;
+   if(!d.historyUnavailable&&(d.request||!waiting))lastDialogue=key;
  }catch{
    if(v===version)area.textContent='暂时无法读取本轮对话，正在重试…';
  }

@@ -22,6 +22,7 @@ test('dashboard presents safe status, history, diff and guarded cancellation',as
   assert.match(html,/id="splitter" role="separator"/);
   assert.match((await fetch(url+'/splitter.mjs')).headers.get('content-type'),/javascript/);
   assert.match((await fetch(url+'/filter.mjs')).headers.get('content-type'),/javascript/);
+  assert.match((await fetch(url+'/approvals.mjs')).headers.get('content-type'),/javascript/);
   assert.equal((await fetch(url+'/inbox.woff2')).headers.get('content-type'),'font/woff2');
   assert.equal((await fetch(url+'/api/tasks')).status,403);
   assert.equal((await fetch(url+'/api/tasks',{headers:{...headers,origin:'https://example.invalid'}})).status,403);
@@ -203,6 +204,66 @@ test('dashboard presents safe status, history, diff and guarded cancellation',as
       for(const key of ['request','reply','dialogue','requestTruncated','replyTruncated'])
         assert.equal(row[key],undefined,key);
   }
+  const approvalAt='2025-02-03T04:05:06.000Z';
+  const approvalId='11111111-2222-4333-8444-555555555555';
+  addTask('approval-task',{repo:base,status:'reported',started:'2025-01-01T00:00:10.000Z',
+    approvals:[
+      {id:approvalId,tool:'pwsh',stage:'lead',outcome:'pending',by:'auto',at:approvalAt,updated:approvalAt,
+        command:'PRIVATE_COMMAND',args:['PRIVATE_ARGS'],reason:'PRIVATE_REASON',path:'PRIVATE_PATH'},
+      {id:'22222222-3333-4444-8555-666666666666',tool:'read',stage:'closed',outcome:'allowed',by:'lead',at:approvalAt,updated:approvalAt},
+      {id:'33333333-4444-4555-8666-777777777777',tool:'../escape',stage:'closed',outcome:'error',by:'system',at:approvalAt,updated:approvalAt},
+      {id:'44444444-5555-4666-8777-888888888888',tool:'write',stage:'user',outcome:'pending',by:'lead',at:approvalAt,updated:approvalAt},
+    ]});
+  writeFileSync(join(base,'tasks','approval-task','round-1.json'),JSON.stringify({
+    id:'approval-task',status:'reported',started:'2025-01-01T00:00:10.000Z',
+    approvals:[{id:'55555555-6666-4777-8888-999999999999',tool:'edit',stage:'user',outcome:'pending',by:'auto',at:approvalAt,updated:approvalAt}],
+  }));
+  writeFileSync(join(base,'tasks','approval-task','round-2.json'),JSON.stringify({
+    id:'approval-task',status:'reported',started:'2025-01-01T00:00:10.000Z',
+  }));
+  addTask('legacy-approvals',{started:'2025-01-01T00:00:11.000Z'});
+  const approvalDetail=await (await get('/api/tasks/approval-task')).json();
+  assert.deepEqual(approvalDetail.approvals,[
+    {tool:'pwsh',stage:'lead',outcome:'pending',by:'auto',at:approvalAt,updated:approvalAt},
+    {tool:'read',stage:'closed',outcome:'allowed',by:'lead',at:approvalAt,updated:approvalAt},
+    {tool:'write',stage:'user',outcome:'pending',by:'lead',at:approvalAt,updated:approvalAt},
+  ]);
+  const approvalText=await (await get('/api/tasks/approval-task')).text();
+  for(const secret of [approvalId,'PRIVATE_COMMAND','PRIVATE_ARGS','PRIVATE_REASON','PRIVATE_PATH','../escape'])
+    assert(!approvalText.includes(secret),secret);
+  const approvalRound=await (await get('/api/tasks/approval-task/1')).json();
+  assert.deepEqual(approvalRound.approvals,[
+    {tool:'edit',stage:'user',outcome:'pending',by:'auto',at:approvalAt,updated:approvalAt},
+  ]);
+  const approvalRoundTwo=await (await get('/api/tasks/approval-task/2')).json();
+  assert.equal('approvals' in approvalRoundTwo,false);
+  const legacyApproval=await (await get('/api/tasks/legacy-approvals')).json();
+  assert.equal('approvals' in legacyApproval,false);
+  const approvalList=await (await get('/api/tasks')).json();
+  const approvalRows=Object.fromEntries(approvalList.map(row=>[row.id,row]));
+  assert.deepEqual(approvalRows['approval-task'].approvalWaiting,['lead','user']);
+  assert.equal('approvalWaiting' in approvalRows['legacy-approvals'],false);
+  assert.equal('approvals' in approvalRows['approval-task'],false);
+  const approvalListText=JSON.stringify(approvalList);
+  for(const secret of [approvalId,'PRIVATE_COMMAND','PRIVATE_ARGS','PRIVATE_REASON','PRIVATE_PATH'])
+    assert(!approvalListText.includes(secret),secret);
+  const historyDir=join(base,'tasks','approval-task');
+  const entry={id:approvalId,tool:'read',stage:'auto',by:'auto',outcome:'pending',
+    at:approvalAt,updated:approvalAt,event:'start',action:'PRIVATE_COMMAND'};
+  const events=[entry,{...entry,stage:'closed',risk:'low',event:'auto_allow',outcome:'allowed'}];
+  writeFileSync(join(historyDir,'round-3.json'),JSON.stringify({
+    id:'approval-task',attempt:3,status:'reported',historyVersion:2,approval:'tiered',approvals:events.slice(1)
+  }));
+  const journal=join(historyDir,'approval-history-3.jsonl');
+  writeFileSync(journal,events.map(r=>JSON.stringify(r)).join('\n')+'\n{"partial":');
+  const roundHistory=async()=> (await get('/api/tasks/approval-task/dialogue/3')).json();
+  const recorded=await roundHistory();
+  assert.deepEqual(recorded.approvalHistory[0].steps.map(s=>s.event),['start','auto_allow']);
+  assert(!JSON.stringify(recorded).includes(approvalId));
+  assert(!JSON.stringify(recorded).includes('PRIVATE_COMMAND'));
+  assert.equal((await (await get('/api/tasks/approval-task/dialogue/1')).json()).approvalHistory,undefined);
+  writeFileSync(journal,'malformed');
+  assert.equal((await roundHistory()).historyUnavailable,true);
   const cancel=(started)=>fetch(url+task+'/cancel',{method:'POST',headers:{...headers,'x-started':started}});
   assert.equal((await get(task+'/cancel')).status,405);
   assert.equal((await cancel('old')).status,409);

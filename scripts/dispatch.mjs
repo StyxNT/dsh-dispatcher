@@ -7,10 +7,11 @@ import { execFileSync } from 'node:child_process';
 import { runtime, execute, doctor, clean, home } from './dsh.mjs';
 import { collectActivity } from './activity.mjs';
 import { sanitizeEntry } from './dialogue.mjs';
+import { approvalsCommand } from './approvals.mjs';
 
 const [op, id, ...extra] = process.argv.slice(2);
 const root = join(home, 'tasks');
-const help = 'doctor | dashboard [stop] | run ID < task.json | resume ID < feedback.txt | status [ID] | result ID | cancel ID | review ID accept|revise';
+const help = 'doctor | dashboard [stop] | run ID < task.json | resume ID < feedback.txt | status [ID] | result ID | cancel ID | pending ID | decide ID UUID allow|deny|escalate|user-allow|user-deny | review ID accept|revise';
 const output = value => console.log(JSON.stringify(value, null, 2));
 const json = path => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
 function save(file, value) {
@@ -58,8 +59,10 @@ function plan(spec) {
       timeout < 1 || timeout > 7200) throw Error('Invalid workspace, role, workflow, task or timeout');
   if (spec.title !== undefined && (typeof spec.title !== 'string' || !spec.title.trim() || spec.title.length > 70))
     throw Error('Expected a short public title (1-70 characters)');
-  if (Object.keys(spec).some(k => !['workspace','projectRoot','role','scope','workflow','timeout','task','title'].includes(k)))
+  if (Object.keys(spec).some(k => !['workspace','projectRoot','role','scope','workflow','timeout','task','title','approval'].includes(k)))
     throw Error('Unknown task field');
+  if (spec.approval !== undefined && !['strict','tiered','supervised'].includes(spec.approval))
+    throw Error('Unknown approval mode');
   const write = role === 'implement' || role === 'test';
   if (!Array.isArray(scope) || (write && !scope.length) ||
       scope.some(s => typeof s !== 'string' || s.split('/').some(p =>
@@ -119,11 +122,15 @@ async function main() {
     return output(list.filter(existsSync).map(readStatus));
   }
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(id || '') ||
-      /^(?:con|aux|prn|nul|com\d|lpt\d)$/i.test(id) || (op !== 'review' && extra.length)) throw Error(help);
+      /^(?:con|aux|prn|nul|com\d|lpt\d)$/i.test(id) || (!['review','decide'].includes(op) && extra.length)) throw Error(help);
   const dir = join(root,id);
   const file = join(dir,'state.json');
   const lock = join(dir,'running.lock');
   const cancel = join(dir,'cancel');
+  if (op === 'pending' || op === 'decide') {
+    if (op === 'decide' && extra.length !== 2) throw Error(help);
+    return output(approvalsCommand(dir,readStatus(file),extra));
+  }
   if (op === 'status') return output(readStatus(file));
   if (op === 'result') return output(json(file));
   if (op === 'review') {
@@ -151,7 +158,7 @@ async function main() {
   if (op === 'run') {
     const spec = JSON.parse(text);
     task = spec.task;
-    j = {id, ...plan(spec), attempt: 1};
+    j = {id, ...plan(spec), attempt: 1, approval:spec.approval ?? (rt.source==='desktop'?'tiered':'strict')};
     // Project metadata is local to the monitor. Never use it for execution or permissions.
     const projectRoot=spec.projectRoot;
     if(projectRoot!==undefined && (typeof projectRoot!=='string' || !isAbsolute(projectRoot) || !statSync(projectRoot).isDirectory()))
@@ -176,6 +183,10 @@ async function main() {
     if (existsSync(cancel)) unlinkSync(cancel);
     const saveProgress = () => save(file,j);
     Object.assign(j, {status:'running',pid:process.pid, tools:0, events:[], tokens:null, usage:null, started:new Date().toISOString()});
+    j.approval ??= 'strict';
+    j.approvals=[];
+    j.historyVersion=0;
+    j.reviewTokens=null;
     j.preset='flash-max';
     j.activityVersion=0;
     delete j.activityError;

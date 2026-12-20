@@ -9,11 +9,12 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {clean, home} from './dsh.mjs';
 import {publicActivity} from './activity.mjs';
 import {sanitizeEntry} from './dialogue.mjs';
+import {approvalHistory, sanitizeApprovals, waitingStages} from '../web/approvals.mjs';
 
 const exec = promisify(execFile);
 const port = Number(process.env.DISPATCHER_PORT || 47831);
 const root = join(home,'tasks');
-const assets = new Map(['panel.js','style.css','filter.mjs','font.css','inbox.woff2','splitter.mjs']
+const assets = new Map(['panel.js','style.css','filter.mjs','approvals.mjs','font.css','inbox.woff2','splitter.mjs']
   .map(name=>['/'+name,name]));
 const types={js:'text/javascript',mjs:'text/javascript',html:'text/html',css:'text/css',woff2:'font/woff2'};
 const valid = id => /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id);
@@ -92,6 +93,13 @@ function view(j, detail=false) {
     row.files=(j.files||[]).map(f=>sensitive.test(f)?'受保护文件':field(f));
     row.exitCode=j.exitCode;
     row.reason=field(j.reason);
+    if (Number.isSafeInteger(j.reviewTokens) && j.reviewTokens>=0) row.reviewTokens=j.reviewTokens;
+    if (['tiered','supervised','strict'].includes(j.approval)) row.approval=j.approval;
+    if (Number.isSafeInteger(j.historyVersion) && j.historyVersion>0) row.historyVersion=j.historyVersion;
+    if (Array.isArray(j.approvals)) row.approvals=sanitizeApprovals(j.approvals);
+  } else if (Array.isArray(j.approvals)) {
+    const waiting=waitingStages(sanitizeApprovals(j.approvals));
+    if (waiting.length) row.approvalWaiting=waiting;
   }
   return row;
 }
@@ -113,6 +121,17 @@ function dialogue(job,id,round) {
     replyTruncated=Boolean(job.truncated)||entry.truncated;
   }
   const result={attempt,request,reply,requestTruncated,replyTruncated};
+  // Read the committed prefix only: a running worker may already be appending
+  // the next record. Never send the internal UUID or arbitrary JSON fields.
+  if (Number.isSafeInteger(attempt) && attempt>0 && Number.isSafeInteger(job.historyVersion) && job.historyVersion>0) {
+    try {
+      const journal=readFileSync(join(root,id,'approval-history-'+attempt+'.jsonl'),'utf8');
+      const lines=journal.split('\n').slice(0,job.historyVersion);
+      const history=approvalHistory(lines.map(line=>JSON.parse(line)));
+      if (history.reduce((n,r)=>n+r.steps.length,0)!==job.historyVersion) throw Error('Incomplete history');
+      result.approvalHistory=history;
+    } catch { result.historyUnavailable=true; }
+  }
   if (job.activityVersion) {
     try {
       result.activity=publicActivity(read(join(root,id,'activity-'+attempt+'.json')));

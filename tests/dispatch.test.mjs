@@ -186,3 +186,55 @@ test('dialogue requests truncate at 32000 characters',t=>{
   assert.equal(req.truncated,true);
   assert.match(req.text,/^report line\n/);
 });
+test('tiered IPC starts before assignment, preserves sandbox and resets on resume', t=>{
+  const {call,task,env}=fixture(t);
+  call('run','bad-mode',task('test',{approval:'full'}),false);
+  const result=call('run','tier',task('test',{approval:'tiered'}));
+  assert.equal(result.reviewTokens,300);
+  assert.equal(result.approvals[0].by,'auto');
+  assert.equal(result.approvals[0].outcome,'allowed');
+  const again=call('resume','tier','medium');
+  assert.equal(again.approvals[0].risk,'medium');
+  assert.equal(again.approvals[0].by,'auto');
+  assert.equal(again.approvals[0].outcome,'allowed');
+  assert.deepEqual(call('pending','tier'),[]);
+  assert.equal(again.approval,'tiered');
+  assert.equal(again.reviewTokens,300);
+  assert.equal(again.approvals.length,1);
+  assert.notEqual(again.approvals[0].id,result.approvals[0].id);
+  env.TEST_NO_PLUGIN='1';
+  const fail=call('run','missing-plugin',task('test',{approval:'tiered'}),false);
+  assert.match(fail.error,/No assignment sent/);
+});
+
+test('live CLI holds the same invocation across lead and user decisions',async t=>{
+  const {call,task,env}=fixture(t);
+  const child=spawn(process.execPath,[cli,'run','live'],{env,windowsHide:true});
+  t.after(()=>{if(child.exitCode===null)child.kill()});
+  const done=new Promise(resolve=>child.once('close',resolve));
+  child.stdin.end(task('manual',{approval:'tiered',timeout:15}));
+  const state=join(env.DISPATCHER_HOME,'tasks','live','state.json');
+  async function pending(stage){
+    for(let n=0;n<100;n++){
+      if(existsSync(state) && JSON.parse(readFileSync(state,'utf8')).approvals?.[0]?.stage===stage)
+        return call('pending','live')[0];
+      await delay(50);
+    }
+    assert.fail('not pending: '+stage);
+  }
+  const req=await pending('lead');
+  assert.equal(req.action,'{"file_path":"mock.txt"}');
+  assert(!JSON.stringify(call('status','live')).includes('mock.txt'));
+  const decide=v=>spawnSync(process.execPath,[cli,'decide','live',req.id,v],{env,encoding:'utf8'}).status;
+  assert.equal(decide('user-allow'),1);
+  assert.equal(decide('escalate'),0);
+  assert.equal((await pending('user')).id,req.id);
+  assert.equal(decide('allow'),1);
+  assert.equal(decide('user-allow'),0);
+  assert.equal(await done,0);
+  assert.equal(decide('user-allow'),1);
+  const job=call('result','live');
+  assert.equal(job.approvals[0].by,'user');
+  assert.equal(job.tools,1);
+  assert.deepEqual(call('pending','live'),[]);
+});

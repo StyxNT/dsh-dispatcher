@@ -1,0 +1,143 @@
+import { join } from 'node:path';
+import { appendFileSync, existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { sanitizeText } from './dialogue.mjs';
+
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+const verbs = {lead:['allow','deny','escalate'],user:['user-allow','user-deny']};
+const pendingFile = (dir,id) => join(dir,'pending-'+id+'.json');
+const replyFile = (dir,id,stage) => join(dir,'decision-'+id+'-'+stage);
+const read = path => JSON.parse(readFileSync(path,'utf8'));
+function remove(path) {
+  try { unlinkSync(path); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+}
+
+// CLI decisions are one-shot, scoped to the live call and stage. Exclusive
+// creation selects one writer. Readers wait until the entire reply is present.
+export function approvalsCommand(dir,job,args) {
+  const [id,verb] = args;
+  const live = job.status === 'running' && !existsSync(join(dir,'cancel'));
+  const rows = live ? (job.approvals || []).filter(r=>r.outcome === 'pending' &&
+    uuid.test(r.id) && ['lead','user'].includes(r.stage)) : [];
+  if (!args.length) return rows.flatMap(row=>{
+    try {
+      const p = read(pendingFile(dir,row.id));
+      if (reviewable(p.action) && ['low','medium'].includes(p.risk) && Date.parse(p.expires) > Date.now())
+        return [{...row,risk:p.risk,action:p.action,expires:p.expires}];
+    } catch { /* already resolved */ }
+    return [];
+  });
+  const row = rows.find(r=>r.id===id);
+  if (!row || args.length !== 2 || !verbs[row.stage].includes(verb) ||
+      !(Date.parse(read(pendingFile(dir,id)).expires) > Date.now()))
+    throw Error('No matching live approval at this stage');
+  writeFileSync(replyFile(dir,id,row.stage),verb+'\n',{flag:'wx',mode:0o600});
+  return {id,submitted:verb};
+}
+
+// Only metadata enters state and round history. An exact action, when safe
+// to display, is visible via the local CLI only while awaiting a decision.
+function reviewable(action) {
+  if (typeof action !== 'string' || !action || action.length>4096 ||
+      /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\.env\b|\.ssh\b|credential|private.key|authorization|password|secret|token|api[_-]?key|cookie|bearer\b/i.test(action)) return false;
+  try {
+    const args = JSON.parse(action);
+    return args && typeof args === 'object' && !Array.isArray(args) &&
+      JSON.stringify(args) === action && sanitizeText(action) === action;
+  } catch { return false; }
+}
+
+export function createApprovals({dir,job,publish,send,cancelled,now=Date.now}) {
+  const live = new Map();
+  const stamp = () => new Date(now()).toISOString();
+  // The short status list is a cache. Preserve every transition separately per
+  // round before publishing state or letting the suspended call proceed.
+  const journal = join(dir,'approval-history-'+job.attempt+'.jsonl');
+  function record(row,event) {
+    const {id,tool,stage,by,outcome,at,updated,risk} = row;
+    const line = JSON.stringify({id,tool,stage,by,outcome,at,updated,risk,event});
+    appendFileSync(journal,line+'\n',{flag:job.historyVersion?'a':'wx',mode:0o600});
+    job.historyVersion = (job.historyVersion || 0) + 1;
+  }
+  function close(row,outcome,by,reply=true,event=outcome) {
+    live.delete(row.id);
+    if (row.stage !== 'auto') {
+      remove(pendingFile(dir,row.id));
+      remove(replyFile(dir,row.id,row.stage));
+    }
+    Object.assign(row,{stage:'closed',outcome,by,updated:stamp()});
+    record(row,event);
+    publish();
+    if (reply) send({type:'decision',id:row.id,allow:outcome==='allowed' && !cancelled()});
+  }
+  function message(m) {
+    if (!uuid.test(m?.id)) throw Error('Invalid approval identifier');
+    const {id} = m;
+    if (m.type === 'start') {
+      if (job.approvals.some(r=>r.id===id) || live.size>=80) throw Error('Invalid approval start');
+      const row = {id,tool:/^[a-zA-Z][\w.-]{0,63}$/.test(m.tool)?m.tool:'tool',
+        stage:'auto',by:'auto',outcome:'pending',at:stamp(),updated:stamp()};
+      if (job.approvals.length>=80)
+        job.approvals.splice(job.approvals.findIndex(r=>r.stage==='closed'),1);
+      job.approvals.push(row);
+      record(row,'start');
+      live.set(id,{row});
+      publish();
+      return;
+    }
+    const call = live.get(id);
+    if (m.type === 'withdraw') {
+      if (call) close(call.row,'cancelled','system',false);
+      return;
+    }
+    if (!call || m.type !== 'verdict' || call.row.stage !== 'auto') throw Error('Unexpected review verdict');
+    const {row} = call;
+    if (cancelled()) return close(row,'cancelled','system');
+    if (Number.isSafeInteger(m.tokens) && m.tokens >= 0)
+      job.reviewTokens=(job.reviewTokens??0)+m.tokens;
+    if (!['low','medium','high'].includes(m.risk) || typeof m.hard !== 'boolean')
+      return close(row,'error','system');
+    row.risk=m.risk;
+    if (m.risk==='high') return close(row,'rejected','auto',true,'auto_deny');
+    if (!['allow','deny'].includes(m.decision) || (m.risk==='low' && m.decision!=='allow'))
+      return close(row,'error','system');
+    if (!m.hard && job.approval==='tiered' && m.decision==='allow')
+      return close(row,'allowed','auto',true,'auto_allow');
+    row.updated=stamp();
+    record(row,m.decision==='allow'?'auto_allow':'auto_ask');
+    if (m.hard) return close(row,'rejected','system',true,'blocked');
+    if (!reviewable(m.action)) return close(row,'rejected','system',true,'unsafe');
+    call.until = Math.min(now()+300000, Date.parse(job.started)+job.timeout*1000);
+    const expires = new Date(call.until).toISOString();
+    call.snapshot = JSON.stringify({action:m.action,risk:m.risk,expires});
+    writeFileSync(pendingFile(dir,id),call.snapshot,{flag:'wx',mode:0o600});
+    Object.assign(row,{stage:'lead',by:'lead',updated:stamp()});
+    record(row,'lead_wait');
+    publish();
+  }
+  function poll() {
+    for (const {row,until,snapshot} of live.values()) {
+      if (cancelled()) return;
+      if (row.stage==='auto') continue;
+      if (now()>=until) { close(row,'expired','system'); continue; }
+      const path = replyFile(dir,row.id,row.stage);
+      if (!existsSync(path)) continue;
+      const reply = readFileSync(path,'utf8');
+      if (!reply.endsWith('\n')) continue;
+      const verb = reply.slice(0,-1);
+      if (readFileSync(pendingFile(dir,row.id),'utf8') !== snapshot || !verbs[row.stage].includes(verb)) { close(row,'error','system'); continue; }
+      if (verb === 'escalate') {
+        Object.assign(row,{stage:'user',by:'user',updated:stamp()});
+        record(row,'escalate');
+        publish();
+        remove(path);
+      } else {
+        const allow = verb.endsWith('allow');
+        close(row,allow?'allowed':'rejected',row.stage,true,allow?'allow':'deny');
+      }
+    }
+  }
+  function end(outcome='cancelled') {
+    for (const {row} of live.values()) close(row,outcome,'system',false);
+  }
+  return {message,poll,end};
+}
