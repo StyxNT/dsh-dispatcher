@@ -70,7 +70,7 @@ test('generic lead-agent prompt, model preset and isolated process records',t=>{
 });
 test('isolated worktree and exact-session resume', t=>{
   const {call,task,workspace,env}=fixture(t);
-  const r=call('run','w',task('edit: 测试',{role:'implement',scope:['a.txt']}));
+  const r=call('run','w',task('edit: 测试',{workMode:'worktree',role:'implement',scope:['a.txt']}));
   assert.equal(r.permission,'workspace-write');
   assert.equal(r.approval,'strict');
   assert.deepEqual(r.approvals,[]);
@@ -178,7 +178,7 @@ test('reject invalid scope, unexpected files, and dirty baseline',t=>{
   const r=call('run','outside',task('edit: escape',{role:'test',scope:['a.txt']}),false);
   assert.deepEqual(r.outside,['extra.txt']);
   writeFileSync(join(workspace,'untracked'),'x');
-  assert.match(call('run','dirty',task('edit:',{role:'test',scope:['a.txt']}),false).error,/Dirty/);
+  assert.match(call('run','dirty',task('edit:',{workMode:'worktree',role:'test',scope:['a.txt']}),false).error,/Dirty/);
 });
 test('require successful process and matching completed stream',t=>{
   const {call,task}=fixture(t);
@@ -342,7 +342,7 @@ test('desktop defaults to tiered and unversioned jobs resume without gaining nat
 test('post-run inspection retains timeout and cancel events with out-of-scope files', async t=>{
   const {call,task}=fixture(t);
   for(const stop of ['cancelled','timeout']){
-    const spec=task('early-write hang edit:',{role:'test',scope:['a.txt'],timeout:stop==='timeout'?2:15});
+    const spec=task('early-write hang edit:',{workMode:'worktree',role:'test',scope:['a.txt'],timeout:stop==='timeout'?2:15});
     call('start',stop,spec);
     if(stop==='cancelled'){
       const {cwd}=call('status',stop);
@@ -354,4 +354,42 @@ test('post-run inspection retains timeout and cancel events with out-of-scope fi
     assert.deepEqual(result.outside,['extra.txt']);
     assert.match(result.error,/Out-of-scope/);
   }
+});
+
+test('direct default preserves staged and untracked changes and guards resume',t=>{
+  const {call,task,workspace,env}=fixture(t);
+  writeFileSync(join(workspace,'b.txt'),'staged');
+  execFileSync('git',['add','b.txt'],{cwd:workspace});
+  writeFileSync(join(workspace,'c.txt'),'untracked');
+  const options={role:'implement',scope:['a.txt']};
+  const r=call('run','direct',task('edit:',options));
+  assert.equal(r.cwd,workspace);
+  assert.equal(r.workMode,'direct');
+  assert.deepEqual(r.files,['a.txt']);
+  const dir=join(env.DISPATCHER_HOME,'tasks','direct');
+  assert(!existsSync(join(dir,'tree')));
+  const preview=readFileSync(join(dir,'preview-1.json'),'utf8');
+  assert.match(preview,/\+first/);
+  assert.doesNotMatch(preview,/b.txt|c.txt/);
+  assert.equal(call('resume','direct','edit:').cwd,workspace);
+  assert.equal(readFileSync(join(workspace,'a.txt'),'utf8'),'second');
+  assert.equal(readFileSync(join(workspace,'c.txt'),'utf8'),'untracked');
+  assert.equal(readFileSync(join(dir,'preview-1.json'),'utf8'),preview);
+  writeFileSync(join(workspace,'a.txt'),'manual');
+  assert.match(call('resume','direct','edit:',false).error,/changed since/);
+  assert.equal(readFileSync(join(workspace,'a.txt'),'utf8'),'manual');
+  call('run','invalid',task('edit:',{...options,workMode:'other'}),false);
+  call('run','invalid2',task('read',{workMode:'worktree'}),false);
+});
+
+test('direct edit of an existing change hides prior content and detects an index change before resume',t=>{
+  const {call,task,workspace,env}=fixture(t);
+  writeFileSync(join(workspace,'a.txt'),'draft');
+  const r=call('run','draft',task('edit:',{role:'implement',scope:['a.txt']}));
+  assert.deepEqual(r.files,['a.txt']);
+  const saved=readFileSync(join(env.DISPATCHER_HOME,'tasks','draft','preview-1.json'),'utf8');
+  assert.match(saved,/已有改动/);
+  assert.doesNotMatch(saved,/draft|original/);
+  execFileSync('git',['add','a.txt'],{cwd:workspace});
+  assert.match(call('resume','draft','edit:',false).error,/changed since/);
 });

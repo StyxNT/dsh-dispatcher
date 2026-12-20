@@ -10,6 +10,7 @@ $id = 'task-' + [guid]::NewGuid().ToString('N')
 @{
   workspace = (Get-Location).Path
   role = 'implement'
+  # workMode = 'worktree'  # 需要独立工作树时取消注释
   title = '空列表求和'
   workflow = 'tdd'
   scope = @('src/total.mjs','test/total.test.mjs')
@@ -18,7 +19,7 @@ $id = 'task-' + [guid]::NewGuid().ToString('N')
 } | ConvertTo-Json | node $cli start $id
 ```
 
-`start ID` 等价于 `run ID --background`。启动成功后返回 `id`、`attempt`、`pid`、`status`、`approval`、`started`。此时仍需观察运行结果。每个并行任务分别提交，使用不同 ID。省略后台选项的 `run` 和 `resume` 会在前台等到本轮结束。
+`start ID` 等价于 `run ID --background`。启动成功后返回 `id`、`attempt`、`pid`、`status`、`approval`、`permission`、`workMode`、`started`。此时仍需观察运行结果。每个并行任务分别提交，使用不同 ID。省略后台选项的 `run` 和 `resume` 会在前台等到本轮结束。
 
 ```powershell
 node $cli status
@@ -30,7 +31,9 @@ node $cli cancel $id
 ```
 
 - ID 用字母或数字开头，允许连字符和下划线，最长 64 字符，不重复使用。任务和反馈从标准输入读取。超时为 1–7200 秒，默认 1200。
-- `workspace-write` 必须指定干净 Git 根目录和非空 `scope`。使用仓库相对路径、正斜杠，不写尾斜杠或通配符。写任务从 HEAD 创建独立工作树。`scope` 用于提示与事后 Git 检查，忽略文件、平台临时目录与外部效果需另外核实。
+- `workspace-write` 必须指定已有提交的 Git 根目录和非空 `scope`。使用仓库相对路径、正斜杠，不写尾斜杠或通配符。`scope` 用于提示与事后 Git 检查，忽略文件、平台临时目录与外部效果需另外核实。
+- `workMode` 默认 `direct`，直接在原目录工作，允许存在未提交改动。先核对已有改动，避免并行编辑。同一状态目录对同一仓库只允许一个直接写任务。其他编辑器、提权写入和使用不同状态目录的进程不受此锁保护。失败和取消均不回滚。
+- 需要隔离时为写任务传 `"workMode":"worktree"`，从干净仓库的 HEAD 创建独立 detached worktree。只读任务在原目录执行。续派沿用原模式和目录。
 - `cancel` 发送取消请求，等状态结束再操作。强制关闭终端可能留下锁，确认没有仍在工作的进程后再人工恢复，禁止盲删。
 - 只有退出码 0、会话匹配且收到完成事件和非空报告时返回 `reported`。超出文件范围或改动 Git 基线将失败。`failed`、`timeout`、`cancelled` 都不是验收通过。确认会话可恢复、工作区未移动且无越界变更后，可在相同权限内重试。
 - Windows 状态根目录为用户的 `AppData/Local/agent-dispatcher`，其他系统为 `~/.local/state/agent-dispatcher`。可用绝对路径 `DISPATCHER_HOME` 替换。`tasks/<id>` 保存每轮报告和当前状态。DSH 自身还会独立保存会话。报告可能含路径和业务信息，不要发布。历史报告不保存原始工具流。需要人工审批时临时保存待确认参数，详见下节。
@@ -69,7 +72,7 @@ $batch.events
 
 ## 三级权限审批
 
-`role` 是调度器的分工。默认 `investigate`、`review` 使用 `read-only`，`implement`、`test` 使用 `workspace-write`。显式 `permission` 可以选择其中任一种，以它决定是否创建工作树和检查写入范围。例如执行无需写入的测试可以用 `role: test` 加 `permission: read-only`。不能选择常驻完全访问。
+`role` 是调度器的分工。默认 `investigate`、`review` 使用 `read-only`，`implement`、`test` 使用 `workspace-write`。显式 `permission` 可以选择其中任一种，写任务由 `workMode` 选择目录并检查写入范围。例如执行无需写入的测试可以用 `role: test` 加 `permission: read-only`。不能选择常驻完全访问。
 
 | `approval` | DSH 原生策略 | 额外模型审查 | 主代理参与方式 |
 | --- | --- | --- | --- |
@@ -80,7 +83,7 @@ $batch.events
 
 四种模式均保留受限沙箱。`tiered`、`graded` 和 `supervised` 均直接拒绝高风险，不进入 `pending`，也不能通过 `decide` 覆盖。审查失败和无效请求均拦截。主代理可将无法决定的申请转交用户。普通沙箱拒绝不会自动转成提权申请。独立 CLI 缺少桌面审批插件，显式指定不支持的模式会失败。适配器针对 Desktop 0.3.0-rc.4，插件握手失败不发送任务。
 
-新任务由调度器写入 `approvalVersion: 2`，无需传入此字段。续派保留原版本、模式、权限和审批时限。新建任务指定 `sandbox` 会报错。历史 `sandbox` 仅将提权直接交主代理。无版本的旧 `tiered` 与 `supervised` 逐次审查且禁止提权。需要切换策略时新建任务。
+新任务由调度器写入 `approvalVersion: 2`，无需传入此字段。续派保留原版本、模式、权限和审批时限。需要切换策略时新建任务。
 
 以下示例展示字段格式。宿主信息须按实际配置填写，可以只提供已知项。没有可靠值时省略。
 
@@ -98,7 +101,7 @@ $batch.events
 
 `lead` 是只用于展示的主代理宿主快照。支持 `agent`（codex、claude、other）、`sandbox`（read-only、workspace-write、danger-full-access）、`policy`（on-request、on-failure、untrusted、never）和 `reviewer`（auto_review、user）。初次派工可使用 JSON 字段，续派可在本次命令环境中传入 `DISPATCHER_LEAD` JSON。初次字段优先。未提供时不沿用上轮，也不影响任何授权。禁止写入路径、命令、账号或规则全文。
 
-收到 `native: true` 事件时核对 `target`。`tiered`、`graded` 和 `supervised` 可同时带有模型风险等级 `risk`。历史 `sandbox` 没有模型风险结论。用 `pending` 查看工作目录、原始工具参数和理由。请求扩大的是单次工具权限，命令自身仍可能启动其他进程。详见 [授权边界](../docs/permissions.md)。
+收到 `native: true` 事件时核对 `target`。`tiered`、`graded` 和 `supervised` 可同时带有模型风险等级 `risk`。用 `pending` 查看工作目录、原始工具参数和理由。请求扩大的是单次工具权限，命令自身仍可能启动其他进程。详见 [授权边界](../docs/permissions.md)。
 
 主代理收到审批事件后查看 `node $cli pending $id`，在同一轮内根据返回的请求 UUID 做一次决定。每个 UUID 独立，不能整批批准。下表中的 `$request` 是已核对的单个 UUID。
 
@@ -127,7 +130,7 @@ $batch.events
 - 面板约每秒读取状态，可搜索任务、切换轮次和加速回放。每轮保留最近 160 次工具操作、返回状态、可安全识别的命令和数字摘要。未上报的 Token 显示为破折号，已知步用量不等于最终账单。工具返回与命令成功分开判断。旧版任务没有可回放的工具明细。
 - 点击详情顶部的 Token 查看本轮明细。生成速度估算为有计时的输出 Token 总数除以对应步骤总秒数，按步骤启动至首个已提交的内容或工具调用计时，包含请求等待，排除工具运行时间。缓存命中率仅统计上报缓存读取量的步骤，分母是这些步骤的普通输入、缓存读取和缓存写入之和。
 - 上下文按最近完整步骤的输入与输出之和估算，Flash 预设按 DSH 默认窗口 1,048,576 Token 计算百分比。重试、压缩、工具结果及服务端窗口调整会影响实际占用。续派重新累计用量，沿用会话的历史内容仍计入输入。旧记录没有分项时显示破折号。
-- 代码变更页显示最新工作区相对初始基线的当前改动，含范围内未跟踪的文本文件。最多预览 30 项、单文件 15000 字符、总计 50000 字符。敏感文件、越界路径和部分敏感行隐藏，仍需在本机复核完整 diff。历史轮次没有独立代码快照。
+- 代码变更页在直接模式下显示本轮结束时保存在本机的脱敏预览（`DISPATCHER_ACTIVITY=off` 时不保存），已有改动的文件只提示本机核对。独立工作树显示相对初始基线的当前改动，含范围内未跟踪的文本文件。最多预览 30 项、单文件 15000 字符、总计 50000 字符。敏感文件、越界路径和部分敏感行隐藏，仍需在本机复核完整 diff。页面仅开放最新轮次预览。
 - “派工对话”按轮次展示主代理的任务正文或续派反馈、DSH 的最终回复和本地验收记录。附加 `#任务ID/dialogue` 可直达最新一轮对话。指令与报告之间的执行过程在运行时默认展开，结束后自动收起。点击标题可回看，手动选择的开合状态在同一阶段刷新时保留。过程包含按顺序排列的工具摘要、DSH 上报的 `thinking` 块（点击展开）和工具调用前的 `text` 进度。按已提交的事件更新，未上报的内容无法展示。通过轮次选择器查阅以前的交互。缺失的内容会明确标注。验收状态由主代理在本机登记。
 - 调度器保存每轮脱敏请求副本 `tasks/<id>/request-N.json`。回复取自本轮任务报告。面板按需加载对话，每条最多展示 32000 个字符。不会加载主代理的完整对话、系统提示、内部推理或原始工具流。旧记录可能只有回复或工具摘要。
 - 过程正文单独保存在本机 `tasks/<id>/activity-N.json`，不进入 CLI 状态、结果或下一轮派工提示。每轮最多保留最近 160 段、合计 96000 字符，每段最多 8000 字符。脱敏可能遗漏业务信息。派工或续派前设置环境变量 `DISPATCHER_ACTIVITY=off` 可禁用本轮过程正文记录，工具摘要、任务正文、最终报告和 DSH 自身会话不受影响。
@@ -143,7 +146,7 @@ git -C $j.cwd diff --check $j.base
 git -C $j.cwd diff $j.base --
 ```
 
-单独读取新增文件，检查未追踪与忽略项。复跑任务的测试并确认目标仓库 HEAD 和本地改动。选择性移植已确认的修改，可用补丁或编辑工具，先检查冲突。复测后仅清理已安全整合的派工目录，不得丢弃未保存改动。调度器不会自动提交、推送、合并或强删 worktree。
+单独读取新增文件，检查未追踪与忽略项。复跑任务的测试并确认目标仓库 HEAD 和本地改动。直接模式中上述 Git 命令也包含原有改动，结合派工前记录与本轮 `files` 就地核对。仅在独立工作树模式下选择性移植已确认的修改，可用补丁或编辑工具，先检查冲突。复测后仅清理已安全整合的派工目录，不得丢弃未保存改动。调度器不会自动提交、推送、合并或强删 worktree。
 
 ## 运行时
 

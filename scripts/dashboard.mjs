@@ -84,7 +84,7 @@ function view(j, detail=false) {
   const {id,role,status,tools,tokens,started,finished,review,reviewedAt,attempt,cancelling}=j;
   const row={id,role,status,tools,tokens,started,finished,review,reviewedAt,attempt,cancelling,
     workspaceId:workspaceId(j.projectRoot||j.repo),project:projectName(j.projectRoot||j.repo),
-    title:field(j.title||id),writable:!!j.base};
+    title:field(j.title||id),writable:!!j.base,workMode:j.base?(j.workMode==='direct'?'direct':'worktree'):'direct'};
   Object.assign(row,parentView(join(root,id)));
   if (detail) {
     const lead=leadSnapshot(j.lead);
@@ -166,9 +166,24 @@ function mask(text){
   }).join('\n');
 }
 async function changes(job) {
-  if (!job.base || !/^[0-9a-f]{40,64}$/.test(job.base)) return [];
+  if(job.workMode==='direct'){
+    if(!job.base||job.status==='running'||!Number.isSafeInteger(job.attempt))return [];
+    return read(join(root,job.id,'preview-'+job.attempt+'.json'));
+  }
   const cwd=join(root,job.id,'tree');
-  if (relative(cwd,job.cwd) || relative(realpathSync(cwd),cwd)) throw Error('worktree unavailable');
+  if(!job.base)return [];
+  if(relative(cwd,job.cwd))throw Error('worktree unavailable');
+  return preview(job,cwd);
+}
+
+// Only the dispatcher can generate a direct preview. HTTP never reads a
+// mutable project directory based on stored task metadata.
+export function directPreview(job,before){
+  return preview(job,job.repo,before);
+}
+async function preview(job,cwd,before) {
+  if (!job.base || !/^[0-9a-f]{40,64}$/.test(job.base)) return [];
+  if (relative(realpathSync(cwd),cwd)) throw Error('worktree unavailable');
   const env={...process.env};
   for(const k of Object.keys(env)) if(/^GIT_/i.test(k))delete env[k];
   env.GIT_OPTIONAL_LOCKS='0';
@@ -179,10 +194,14 @@ async function changes(job) {
     git('ls-files','-z','--others','--exclude-standard','--')]);
   const entries=[];
   let budget=50000;
-  for(const f of [...new Set((tracked+extra).split('\0').filter(Boolean))].slice(0,30)){
+  const files=before?job.files:[...new Set((tracked+extra).split('\0').filter(Boolean))];
+  for(const f of files.slice(0,30)){
     if (!budget) break;
     if (sensitive.test(f) || !job.scope.some(path=>f===path||f.startsWith(path+'/'))) {
       entries.push({file:'受保护或超出范围的文件',text:'不提供预览'}); continue;
+    }
+    if(before?.has(f)){
+      entries.push({file:field(f),text:'本轮开始前已有改动，请在本机核对'}); continue;
     }
     const file=join(cwd,f);
     let text='';

@@ -2,7 +2,7 @@
 
 首次安装、换机或检查环境时，先执行 [安装与验收清单](references/install.md)。只有本文件时，从 [GitHub 仓库](https://github.com/StyxNT/agent-dispatcher) 获取完整目录。
 
-本 Skill 供任意具备读取 Skill 和执行 CLI 权限的主代理调用。主代理负责设计、拆解和独立验收，通过 DeepSeek Harness Headless 委派调查、实现和返工。每个写任务使用独立 Git worktree，调度器不会自动合并或发布。
+本 Skill 供任意具备读取 Skill 和执行 CLI 权限的主代理调用。主代理负责设计、拆解和独立验收，通过 DeepSeek Harness Headless 委派调查、实现和返工。写任务默认直接修改原工作目录，可按需选择独立 Git worktree。调度器不会自动合并或发布。
 
 ## 安装
 
@@ -20,6 +20,12 @@ node scripts/dispatch.mjs dashboard
 
 新建主代理会话，输入 `使用 agent-dispatcher Skill 调查这个项目的测试入口，只读，不修改文件`。需要与其他 Skill 自动协作时，将 [默认规则](references/auto.md) 加到获准项目的 AGENTS.md 或主代理的全局指令。规则由模型遵循，无法强制拦截每次编辑。
 
+## 开发目录
+
+默认在已有提交的 Git 仓库根目录直接开发，保留未提交的工作。派工前核对已有改动，执行时避免同时编辑同一目录。取消或失败不会自动回滚。
+
+需要隔离时，告诉主代理“这次用 worktree 开发”，或在[派工参数](references/cli.md)中设置 `"workMode": "worktree"`。该选项要求原仓库干净，验收后由主代理集成。续派沿用原目录选择。
+
 ## 后台并发
 
 主代理用 `start` 启动独立任务，可以同时推进其他工作。有事做时用 `events` 快速检查，空闲时用一次 `wait --any` 等待整组任务，先处理审批，再验收已交付的结果。前台 `run` 和 `resume` 仍可使用。宿主需允许后台子进程存活，聊天结束后没有自动唤醒能力。
@@ -36,7 +42,7 @@ DSH Desktop 0.3.0-rc.4 新任务默认使用 `tiered`。沙箱内读写不调用
 
 `graded` 对每个受支持的工具调用做模型审查。低、中风险明确允许时自动放行，低、中风险的单次完全访问和未放行的中风险交主代理复核，高风险直接拒绝。`supervised` 要求主代理逐项确认可审调用，高风险直接拦截。模型异常或无效申请不放行。`strict` 关闭模型审查且禁止提权（独立 CLI 默认）。
 
-新任务不再接受 `sandbox`。已创建的任务按原规则续派。看板分别显示沙箱、DSH 自动审查范围、调度器策略和当轮主代理宿主配置，任务详情显示 `strict`、`tiered`、`graded` 或 `supervised` 等实际规则名。在派工对话的权限审批中点击详情可查看操作摘要、模型建议、可用的拒绝原因与最终裁决。
+看板分别显示沙箱、DSH 自动审查范围、调度器策略和当轮主代理宿主配置，任务详情显示 `strict`、`tiered`、`graded` 或 `supervised` 等实际规则名。在派工对话的权限审批中点击详情可查看操作摘要、模型建议、可用的拒绝原因与最终裁决。
 
 详见 [权限与审批设计](docs/permissions.md)、[命令和选型](references/cli.md#三级权限审批) 和 [后台调度](docs/background-dispatch.md)。
 

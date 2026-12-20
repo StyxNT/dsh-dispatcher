@@ -9,6 +9,7 @@ import { collectActivity } from './activity.mjs';
 import { sanitizeEntry } from './dialogue.mjs';
 import { leadSnapshot } from '../web/approvals.mjs';
 import { attachParent, validateParent, hostThread, linkThread } from './parent.mjs';
+import {acquireWriter, snapshot as workspaceSnapshot, verifyDirect} from './direct.mjs';
 import { observe, validId } from './observe.mjs';
 import { launch, assignment } from './background.mjs';
 import { approvalsCommand, usesNative } from './approvals.mjs';
@@ -66,7 +67,7 @@ function plan(spec) {
       timeout < 1 || timeout > 7200) throw Error('Invalid workspace, role, workflow, task or timeout');
   if (spec.title !== undefined && (typeof spec.title !== 'string' || !spec.title.trim() || spec.title.length > 70))
     throw Error('Expected a short public title (1-70 characters)');
-  if (Object.keys(spec).some(k => !['workspace','projectRoot','parent','role','scope','workflow','timeout','task','title','approval','permission','approvalTimeout','lead'].includes(k)))
+  if (Object.keys(spec).some(k => !['workspace','projectRoot','parent','role','scope','workflow','timeout','task','title','approval','permission','approvalTimeout','lead','workMode'].includes(k)))
     throw Error('Unknown task field');
   if (spec.approval==='sandbox') throw Error('sandbox is retired for new jobs. Choose strict, tiered, graded or supervised.');
   if (spec.approval !== undefined && !['strict','tiered','graded','supervised'].includes(spec.approval))
@@ -76,6 +77,9 @@ function plan(spec) {
   if(!Number.isInteger(approvalTimeout)||approvalTimeout<1||approvalTimeout>300)
     throw Error('Approval timeout must be 1–300 seconds');
   const write = permission==='workspace-write';
+  const workMode=spec.workMode===undefined?'direct':spec.workMode;
+  if (!['direct','worktree'].includes(workMode)||(!write&&workMode==='worktree'))
+    throw Error('Expected direct or worktree (write tasks only)');
   if (!Array.isArray(scope) || (write && !scope.length) ||
       scope.some(s => typeof s !== 'string' || s.split('/').some(p =>
         !p || /^(?:\.{1,2}|\.git)$/i.test(p) || /[\\:*?"<>|\x00-\x1f]/.test(p) || /[. ]$/.test(p))))
@@ -89,9 +93,9 @@ function plan(spec) {
     try { base = git(repo,'rev-parse','--verify','HEAD^{commit}'); }
     catch { throw Error('Write tasks require an existing Git commit. No initial commit was created.'); }
   }
-  if (write && git(repo,'status','--porcelain','--untracked-files=normal'))
+  if (write && workMode==='worktree' && git(repo,'status','--porcelain','--untracked-files=normal'))
     throw Error('Dirty workspace. Supply a reviewed clean baseline. No changes were stashed.');
-  return { repo, role, scope, workflow, timeout, title:clean(spec.title || id), permission, approvalTimeout, base };
+  return { repo, role, workMode, scope, workflow, timeout, title:clean(spec.title || id), permission, approvalTimeout, base };
 }
 function message(j, task) {
   return [
@@ -102,6 +106,7 @@ function message(j, task) {
       ? 'Stay in the selected sandbox. Only if the assignment explicitly needs a specific outside operation, request one-time approval for that exact tool call using sandbox_permissions and justification. Never broaden the session, evade a refusal or retry a rejected request. Stop and report blockers.'
       : 'If blocked, report the specific blocker. Never weaken checks or request broader access.',
     'Role: ' + j.role + '. Workflow: ' + j.workflow,
+    j.base && j.workMode==='direct' ? 'Edit the original working directory directly. Preserve all pre-existing changes. Do not revert or overwrite user work. Only edit these paths: '+JSON.stringify(j.scope) :
     j.base ? 'Within the worktree edit only these paths: ' + JSON.stringify(j.scope) +
       (usesNative(j)?'. Outside the worktree, only request a specifically assigned target and operation with explicit one-time approval. Never edit the source checkout.':' Do not edit any other files.') :
       usesNative(j)?'Read-only sandbox. No mutations except a specifically assigned operation with explicit one-time approval.':
@@ -217,19 +222,29 @@ async function main() {
     if(thread)linkThread(root,[dir],thread,save);
     else if(parent)attachParent(dir,parent);
     if(projectRoot) save(join(dir,'project.json'),{root:realpathSync(projectRoot)});
-    j.cwd = j.base ? join(dir,'tree') : j.repo;
+    j.cwd = j.workMode==='worktree' ? join(dir,'tree') : j.repo;
   }
   writeFileSync(lock, String(process.pid), {flag:'wx',mode:0o600});
+  let release,before;
   try {
     if (op === 'resume') {
       const prev = json(file);
       if (!prev.session || prev.status === 'running' || prev.id !== id) throw Error('No resumable session');
-      inspect(prev);
+      if(prev.workMode!=='direct')inspect(prev);
       if (relative(prev.cwd,realpathSync(prev.cwd)) !== '') throw Error('Workspace moved');
       j = { ...summary(prev), attempt:prev.attempt+1 };
       delete j.review; delete j.reviewedAt; delete j.files; delete j.outside;
       delete j.error; delete j.exitCode; delete j.reason; delete j.truncated;
       task = text;
+    }
+    if(j.base&&j.workMode==='direct'){
+      release=acquireWriter(home,j);
+      before=workspaceSnapshot(j,git);
+      if(op==='resume'){
+        const last=json(join(dir,'checkpoint-'+(j.attempt-1)+'.json'));
+        if(last.branch!==before.branch||last.index!==before.index||last.scoped!==before.scoped)
+          throw Error('Workspace changed since last round. Review before starting a new job.');
+      }
     }
     j.lead=snapshot??undefined;
     if (existsSync(cancel)) unlinkSync(cancel);
@@ -252,17 +267,31 @@ async function main() {
     delete j.finished;
     saveProgress();
     try {
-      if (op === 'run' && j.base) git(j.repo,'worktree','add','--detach',j.cwd,j.base);
+      if (op === 'run' && j.workMode==='worktree') git(j.repo,'worktree','add','--detach',j.cwd,j.base);
       save(join(dir,'request-'+j.attempt+'.json'),sanitizeEntry(task));
       if (worker) {
         if (!process.connected) throw Error('Startup channel closed');
-        const {attempt,pid,status,approval,permission,started}=j;
-        await new Promise((resolve,reject)=>process.send({id,attempt,pid,status,approval,permission,started},
+        const {attempt,pid,status,approval,permission,started,workMode}=j;
+        await new Promise((resolve,reject)=>process.send({id,attempt,pid,status,approval,permission,started,workMode},
           err=>err?reject(err):resolve()));
         acknowledged=true;
       }
-      await execute(rt,j,message(j,task),saveProgress,()=>existsSync(cancel),activity);
-      inspect(j);
+      try {
+        await execute(rt,j,message(j,task),saveProgress,()=>existsSync(cancel),activity);
+      } finally {
+        if(before){
+          const after=workspaceSnapshot(j,git);
+          verifyDirect(j,before,after);
+          const {branch,index,scoped}=after;
+          save(join(dir,'checkpoint-'+j.attempt+'.json'),{branch,index,scoped});
+          if(activity) {
+            try {
+              const {directPreview}=await import('./dashboard.mjs');
+              save(join(dir,'preview-'+j.attempt+'.json'),await directPreview(j,before.files));
+            } catch { /* Preview failure must not change the execution result. */ }
+          }
+        } else inspect(j);
+      }
     } catch (err) {
       // Preserve why execution stopped, alongside any post-run scope violation.
       if (!['cancelled','timeout'].includes(j.status)) j.status = 'failed';
@@ -275,7 +304,7 @@ async function main() {
     else if (!acknowledged && process.connected) process.send({error:j.error||'Cannot start task'});
     if (j.status !== 'reported') process.exitCode = 1;
   } finally {
-    unlinkSync(lock);
+    try {release?.();} finally {unlinkSync(lock);}
   }
 }
 main().catch(err => {

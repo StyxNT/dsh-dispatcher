@@ -222,7 +222,7 @@ function toolRow(e,j){
      err?'出错':finished?'已返回':j.status==='running'?'执行中':'无回执');
 }
 function timeline(j){
- const rows=[item(j.started,j.attempt===1?'主代理派发任务':'主代理续派第 '+j.attempt+' 轮',j.writable?'独立 Git 工作区 · 可写':'只读模式','live','run')];
+ const rows=[item(j.started,j.attempt===1?'主代理派发任务':'主代理续派第 '+j.attempt+' 轮',j.writable?(j.workMode==='direct'?'原目录 · 可写':'独立 Git 工作区 · 可写'):'只读模式','live','run')];
  if(j.tools>j.events.length)rows.push(item(j.started,'有 '+(j.tools-j.events.length)+' 次调用未保留明细','仅展示本轮已采集的最近 160 条操作。','','clock'));
  for(const e of j.events)rows.push(toolRow(e,j));
  if(j.finished||j.status==='interrupted'){
@@ -272,6 +272,7 @@ function fill(j,latest){
  if(key!==lastDetail){
   lastDetail=key;
   $('project').textContent=(names.get(j.workspaceId)||j.project)+'   /   '+roles[j.role]+(latest.attempt<=1?'   /   第 1 轮':'');
+  if(j.writable)$('project').textContent+=j.workMode==='direct'?'   /   原目录':'   /   独立工作树';
   $('name').textContent=j.title;
   showApprovalMode(j.approval,j.permission,j.approvalVersion);
   hostLabel.textContent=leadLabel(j.lead);
@@ -588,8 +589,9 @@ async function refresh(){
    if(tab==='dialogue')await loadDialogue(path,j,v);
    if(tab==='diff'){
      if(round||!j.writable){$('body').textContent=round?'仅最新轮次可预览当前工作区。':'只读任务没有独立工作区。';return;}
+     if(j.workMode==='direct'&&j.status==='running'){lastDiff='';$('body').textContent='任务结束后显示本轮原目录变更。';return;}
      try{const files=await api(path+'/diff');if(v===version)drawDiff(files);}
-     catch{if(v===version){lastDiff='';$('body').textContent='无法读取当前工作区，可能已清理。';}}
+     catch{if(v===version){lastDiff='';$('body').textContent=j.workMode==='direct'?'本轮预览不可用，请在原目录核对。':'无法读取当前工作区，可能已清理。';}}
    }
  }catch{
    if(v!==version)return;

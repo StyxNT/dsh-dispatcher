@@ -128,6 +128,14 @@ test('dashboard presents safe status, history, diff and guarded cancellation',as
   assert.match(JSON.stringify(diff),/\+new/);
   assert.match(JSON.stringify(diff),/\+hello/);
   assert(!JSON.stringify(diff).includes('PRIVATE'));
+  assert.equal(byId.example.workMode,'worktree');
+  addTask('direct',{repo:tree,cwd:tree,workMode:'direct',attempt:1,base:job.base});
+  const direct='/api/tasks/direct';
+  assert.equal((await (await get(direct)).json()).workMode,'direct');
+  assert.equal((await get(direct+'/diff')).status,404);
+  const saved=[{file:'a.js',text:'+snapshot'}];
+  writeFileSync(join(base,'tasks','direct','preview-1.json'),JSON.stringify(saved));
+  assert.deepEqual(await (await get(direct+'/diff')).json(),saved);
   const dialogueDir=join(base,'tasks','dialogue-task');
   addTask('dialogue-task',{repo:base,attempt:2,status:'reported',
     answer:'round two reply\ntoken=REPLY_SECRET',truncated:false,

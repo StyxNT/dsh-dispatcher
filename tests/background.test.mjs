@@ -226,7 +226,7 @@ test('overlapping writes to the same path stay in separate worktrees across resu
   writeFileSync(join(repo,'a.txt'),'base');
   git('add','a.txt');
   git('-c','user.name=Fixture','-c','user.email=example@example.invalid','commit','-qm','base');
-  const options={role:'implement',scope:['a.txt'],approval:'strict'};
+  const options={role:'implement',scope:['a.txt'],approval:'strict',workMode:'worktree'};
   start('slow','hang edit:',options);
   start('fast','edit:',options);
   assert.equal(call(['wait','fast','--timeout','8']).events[0].type,'completed');
@@ -243,4 +243,18 @@ test('overlapping writes to the same path stay in separate worktrees across resu
   call(['cancel','slow']);
   assert.equal(call(['wait','slow','--timeout','8']).events[0].type,'cancelled');
   assert.equal(call(['status','fast']).status,'reported');
+});
+
+test('direct writer excludes other direct jobs and releases on cancel',t=>{
+  const {call,start,home}=setup(t);
+  const cwd=join(home,'示例');
+  execFileSync('git',['init','-q'],{cwd});
+  execFileSync('git',['-c','user.name=Fixture','-c','user.email=example@example.invalid','commit','--allow-empty','-qm','base'],{cwd});
+  const options={role:'implement',scope:['a.txt']};
+  assert.equal(start('slow','hang edit:',options).workMode,'direct');
+  assert.match(start('conflict','edit:',options,false,false).error,/writer locked/);
+  call(['cancel','slow']);
+  assert.equal(call(['wait','slow','--timeout','8']).events[0].type,'cancelled');
+  start('next','edit:',options);
+  assert.equal(call(['wait','next','--timeout','8']).events[0].type,'completed');
 });
