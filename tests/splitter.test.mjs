@@ -13,7 +13,7 @@ import {
   resolveListWidth,
   widthFromPointer,
   setupSplitter,
-} from '../web/splitter.mjs';
+} from '../skills/dsh-dispatcher/web/splitter.mjs';
 
 function createElement({left = 0, width = 0} = {}) {
   const listeners = new Map();

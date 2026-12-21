@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {phase, group, parentOf, viewOf} from '../web/filter.mjs';
+import {phase, group, parentOf, viewOf} from '../skills/dsh-dispatcher/web/filter.mjs';
 
 const job = (overrides = {}) => ({
   id: 'job-1',

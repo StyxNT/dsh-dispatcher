@@ -1,5 +1,5 @@
 import test from 'node:test';
-import {defaultApproval} from '../scripts/dsh.mjs';
+import {defaultApproval} from '../skills/dsh-dispatcher/scripts/dsh.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,7 @@ import { spawnSync, spawn, execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const script = name => fileURLToPath(new URL(name,import.meta.url));
-const cli = script('../scripts/dispatch.mjs');
+const cli = script('../skills/dsh-dispatcher/scripts/dispatch.mjs');
 function fixture(t) {
   const base = mkdtempSync(join(tmpdir(),'dispatcher-'));
   t.after(()=>rmSync(base,{recursive:true,force:true}));
@@ -127,7 +127,7 @@ test('parent metadata is local to the task, stable on resume and assignable once
   call('group','missing',JSON.stringify(parent),false);
 });
 test('host thread overrides per-goal labels across workspaces and remains stable on rename and resume',async t=>{
-  const {parentView}=await import('../scripts/parent.mjs');
+  const {parentView}=await import('../skills/dsh-dispatcher/scripts/parent.mjs');
   const {call,task,workspace,env}=fixture(t);
   const lookup=id=>parentView(join(env.DISPATCHER_HOME,'tasks',id));
   const parent={id:'goal',title:'工作包'};

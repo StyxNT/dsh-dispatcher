@@ -9,8 +9,8 @@ import { sanitizeEntry } from './dialogue.mjs';
 import { createTracker } from './events.mjs';
 
 export const home = process.env.DISPATCHER_HOME || (process.platform === 'win32'
-  ? join(homedir(), 'AppData', 'Local', 'agent-dispatcher')
-  : join(homedir(), '.local', 'state', 'agent-dispatcher'));
+  ? join(homedir(), 'AppData', 'Local', 'dsh-dispatcher')
+  : join(homedir(), '.local', 'state', 'dsh-dispatcher'));
 
 export function runtime() {
   const config = join(home, 'desktop.json');

@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'n
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { reviewable, approvalsCommand, createApprovals } from '../scripts/approvals.mjs';
+import { reviewable, approvalsCommand, createApprovals } from '../skills/dsh-dispatcher/scripts/approvals.mjs';
 
 function fixture(t,approval='tiered') {
   const dir = mkdtempSync(join(tmpdir(),'approval-'));

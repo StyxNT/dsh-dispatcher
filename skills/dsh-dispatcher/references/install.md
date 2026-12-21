@@ -1,4 +1,4 @@
-# 从 GitHub 安装并验收 Agent Dispatcher
+# 从 GitHub 安装并验收 DSH Dispatcher
 
 给新主代理的执行清单。若用户只要求安装，到验收为止，不对用户项目派工。需要能运行本机命令，只有网页阅读能力时请说明限制。以下示例使用 PowerShell 7，其他宿主可用等价的文件操作和 UTF-8 标准输入调用同一个 Node CLI。
 
@@ -6,16 +6,24 @@
 
 - 检查 `node --version`（22 或更新）、`git --version`、Windows 下的 `$PSVersionTable.PSVersion`（7+）。不需要 npm install。缺依赖时通过用户认可的渠道安装。DSH 请从 [DeepSeek Harness 官方仓库](https://github.com/deepseek-ai/deepseek-harness) 获取，账号登录由用户在可信客户端完成。
 - 识别宿主的 Skill 搜索路径。下面以兼容 `~/.agents/skills` 的宿主为例。若宿主不支持 Skills，将仓库放在独立工具目录，并在获准的宿主指令中引用其 SKILL.md 绝对路径。不要放在业务仓库内。
-- 需要 GitHub 仓库读取权限。若已检出或目录是指向仓库的链接，直接复用，检查来源和本地修改，禁止覆盖。仅有 SKILL.md 时也需获取完整仓库。
+- 需要 GitHub 仓库读取权限。若已检出或目录是指向仓库的链接，直接复用，检查来源和本地修改，禁止覆盖。安装链接需指向 skills/dsh-dispatcher 子目录。旧链接若指向仓库根，先核对目标，再移除链接本身并重建，保留源目录。
 
 ```powershell
-$skill = Join-Path $HOME '.agents/skills/agent-dispatcher'
-if (!(Test-Path -LiteralPath $skill)) {
-  git clone https://github.com/StyxNT/agent-dispatcher.git $skill
+$repo = Join-Path $HOME 'src/dsh-dispatcher' # 已检出时改为实际仓库根目录
+if (!(Test-Path -LiteralPath $repo)) {
+  git clone https://github.com/StyxNT/dsh-dispatcher.git $repo
   if ($LASTEXITCODE) { throw 'Clone failed' }
 }
+$source = Join-Path $repo 'skills/dsh-dispatcher'
+if (!(Test-Path "$source/SKILL.md")) { throw 'Check repository layout' }
+$skill = Join-Path $HOME '.agents/skills/dsh-dispatcher'
+if (!(Test-Path -LiteralPath $skill)) {
+  New-Item -ItemType Directory -Force -Path (Split-Path $skill) | Out-Null
+  $kind = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
+  New-Item -ItemType $kind -Path $skill -Target $source -ErrorAction Stop
+}
 $cli = Join-Path $skill 'scripts/dispatch.mjs'
-foreach ($item in 'SKILL.md','scripts/dispatch.mjs','scripts/flash-max.yml','references/cli.md','web/index.html','tests/worker.mjs') {
+foreach ($item in 'SKILL.md','scripts/dispatch.mjs','scripts/flash-max.yml','references/cli.md','web/index.html') {
   if (!(Test-Path -LiteralPath (Join-Path $skill $item))) { throw "Missing $item" }
 }
 ```
@@ -35,7 +43,7 @@ if ($LASTEXITCODE) { throw 'DSH probe failed' }
 确认返回 source 为 desktop、headless 为 true、defaultApproval 为 tiered。version 应与 pinnedReviewVersion 一致，否则不能认为原生审批可用。不要自行降级、替换模型或更改权限。要让新会话也能找到桌面端，可在用户授权范围内保存路径。
 
 ```powershell
-$state = $env:DISPATCHER_HOME ?? (Join-Path $HOME 'AppData/Local/agent-dispatcher')
+$state = $env:DISPATCHER_HOME ?? (Join-Path $HOME 'AppData/Local/dsh-dispatcher')
 if (![IO.Path]::IsPathFullyQualified($state)) { throw 'Expected absolute state path' }
 [void][IO.Directory]::CreateDirectory($state)
 $config = Join-Path $state 'desktop.json'
@@ -51,7 +59,7 @@ if (!(Test-Path -LiteralPath $config)) {
 ## 3. 离线验收与宿主接入
 
 ```powershell
-Push-Location $skill
+Push-Location $repo
 try {
   node --test tests/*.test.mjs
   if ($LASTEXITCODE) { throw 'Tests failed' }

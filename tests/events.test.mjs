@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
-import { createTracker } from '../scripts/events.mjs';
+import { createTracker } from '../skills/dsh-dispatcher/scripts/events.mjs';
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const cwd = resolve('tracker-workspace-fixture');

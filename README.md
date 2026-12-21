@@ -1,40 +1,40 @@
-# Agent Dispatcher
+# DSH Dispatcher
 
-首次安装、换机或检查环境时，先执行 [安装与验收清单](references/install.md)。只有本文件时，从 [GitHub 仓库](https://github.com/StyxNT/agent-dispatcher) 获取完整目录。
+首次安装、换机或检查环境时，先执行 [安装与验收清单](skills/dsh-dispatcher/references/install.md)。只有本文件时，从 [GitHub 仓库](https://github.com/StyxNT/dsh-dispatcher) 获取完整目录。
 
-本 Skill 供任意具备读取 Skill 和执行 CLI 权限的主代理调用。主代理负责设计、拆解和独立验收，通过 DeepSeek Harness Headless 委派调查、实现和返工。写任务默认直接修改原工作目录，可按需选择独立 Git worktree。调度器不会自动合并或发布。
+DSH Dispatcher（`dsh-dispatcher`）是通用 Agent Skill，供任意具备读取 Skill 和执行 CLI 权限的主代理调用。主代理负责设计、拆解和独立验收，通过 DeepSeek Harness Headless 委派调查、实现和返工。写任务默认直接修改原工作目录，可按需选择独立 Git worktree。调度器不会自动合并或发布。
 
 ## 安装
 
-准备 Node.js 22+、Git 和已授权的 DSH。将本仓库克隆或放入主代理可读取的 Skill 目录，例如 `~/.agents/skills/agent-dispatcher`。已有本地仓库也可在该位置创建指向仓库的目录链接。按 [运行时配置](references/cli.md#运行时) 选择 DSH 入口，在仓库根执行以下检查。
+准备 Node.js 22+、Git 和已授权的 DSH。克隆仓库后，只将 `skills/dsh-dispatcher/` 链接或复制到宿主的 Skill 搜索目录，例如 `~/.agents/skills/dsh-dispatcher`。开发文档和测试保留在仓库根目录下。按 [运行时配置](skills/dsh-dispatcher/references/cli.md#运行时) 选择 DSH 入口，在仓库根执行以下检查。
 
 ```powershell
-node scripts/dispatch.mjs doctor
+node skills/dsh-dispatcher/scripts/dispatch.mjs doctor
 node --test tests/*.test.mjs
-node scripts/dispatch.mjs dashboard
+node skills/dsh-dispatcher/scripts/dispatch.mjs dashboard
 ```
 
 新任务和续派默认使用 DeepSeek Flash，思考强度为 `max`。预设仅在调度器启动的 Headless 进程中生效，需已授权的 `deepseek-account` 账号插件。
 
 诊断命令验证 CLI 能力。测试使用本地替身，不会调用外部模型。真实派工会把任务及工具读取的相关内容发送给 DSH 配置的模型服务，并可能产生费用。
 
-新建主代理会话，输入 `使用 agent-dispatcher Skill 调查这个项目的测试入口，只读，不修改文件`。需要与其他 Skill 自动协作时，将 [默认规则](references/auto.md) 加到获准项目的 AGENTS.md 或主代理的全局指令。规则由模型遵循，无法强制拦截每次编辑。
+新建主代理会话，输入 `使用 dsh-dispatcher Skill 调查这个项目的测试入口，只读，不修改文件`。需要与其他 Skill 自动协作时，将 [默认规则](skills/dsh-dispatcher/references/auto.md) 加到获准项目的 AGENTS.md 或主代理的全局指令。规则由模型遵循，无法强制拦截每次编辑。
 
 ## 开发目录
 
 默认在已有提交的 Git 仓库根目录直接开发，保留未提交的工作。派工前核对已有改动，执行时避免同时编辑同一目录。取消或失败不会自动回滚。
 
-需要隔离时，告诉主代理“这次用 worktree 开发”，或在[派工参数](references/cli.md)中设置 `"workMode": "worktree"`。该选项要求原仓库干净，验收后由主代理集成。续派沿用原目录选择。
+需要隔离时，告诉主代理“这次用 worktree 开发”，或在[派工参数](skills/dsh-dispatcher/references/cli.md)中设置 `"workMode": "worktree"`。该选项要求原仓库干净，验收后由主代理集成。续派沿用原目录选择。
 
 ## 后台并发
 
 主代理用 `start` 启动独立任务，可以同时推进其他工作。有事做时用 `events` 快速检查，空闲时用一次 `wait --any` 等待整组任务，先处理审批，再验收已交付的结果。前台 `run` 和 `resume` 仍可使用。宿主需允许后台子进程存活，聊天结束后没有自动唤醒能力。
 
-详见 [命令示例](references/cli.md#统一事件等待) 和 [调度设计、故障恢复与验收](docs/background-dispatch.md)。
+详见 [命令示例](skills/dsh-dispatcher/references/cli.md#统一事件等待) 和 [调度设计、故障恢复与验收](docs/background-dispatch.md)。
 
 ## 按主任务查看派工
 
-一条主代理任务会话对应一个主任务。Codex 自动按当前线程归组并读取本机任务标题，其他宿主可提供稳定会话标识。同一会话的不同派工阶段和工作区可以一起查看。点击详情中的主任务名称可查看整组，工作区筛选仍能单独使用。详见 [分组和补录方法](references/cli.md#主任务分组)。
+一条主代理任务会话对应一个主任务。Codex 自动按当前线程归组并读取本机任务标题，其他宿主可提供稳定会话标识。同一会话的不同派工阶段和工作区可以一起查看。点击详情中的主任务名称可查看整组，工作区筛选仍能单独使用。详见 [分组和补录方法](skills/dsh-dispatcher/references/cli.md#主任务分组)。
 
 ## 三级权限审批
 
@@ -44,7 +44,7 @@ DSH Desktop 0.3.0-rc.4 新任务默认使用 `tiered`。沙箱内读写不调用
 
 看板分别显示沙箱、DSH 自动审查范围、调度器策略和当轮主代理宿主配置，任务详情显示 `strict`、`tiered`、`graded` 或 `supervised` 等实际规则名。在派工对话的权限审批中点击详情可查看操作摘要、模型建议、可用的拒绝原因与最终裁决。
 
-详见 [权限与审批设计](docs/permissions.md)、[命令和选型](references/cli.md#三级权限审批) 和 [后台调度](docs/background-dispatch.md)。
+详见 [权限与审批设计](docs/permissions.md)、[命令和选型](skills/dsh-dispatcher/references/cli.md#三级权限审批) 和 [后台调度](docs/background-dispatch.md)。
 
 ## 任务监控
 
@@ -52,7 +52,7 @@ DSH Desktop 0.3.0-rc.4 新任务默认使用 `tiered`。沙箱内读写不调用
 
 在“派工对话”中查看主代理本轮的派工指令或续派反馈、DSH 上报的思考与进度、工具调用、最终回复和主代理的验收状态。执行过程在运行时默认展开，结束后自动收起，点击即可回看。思考片段默认折叠。设置环境变量 `DISPATCHER_ACTIVITY=off` 可以关闭后续轮次的过程正文记录。对话只在本机显示，会尝试隐藏常见凭证，仍应避免在任务正文中写入敏感信息。
 
-派工时，主代理提供本机面板链接和关键进度更新。可在 [本地面板](http://127.0.0.1:47831/) 查看并行任务、文件操作、命令摘要、Token 用量、估算生成速度、缓存命中率、上下文占用、执行时间和实际代码变更，切换历史轮次、回放或停止任务。详见 [使用与隐私边界](references/cli.md#本机任务监控)。
+派工时，主代理提供本机面板链接和关键进度更新。可在 [本地面板](http://127.0.0.1:47831/) 查看并行任务、文件操作、命令摘要、Token 用量、估算生成速度、缓存命中率、上下文占用、执行时间和实际代码变更，切换历史轮次、回放或停止任务。详见 [使用与隐私边界](skills/dsh-dispatcher/references/cli.md#本机任务监控)。
 
 ## 示例
 
@@ -60,4 +60,4 @@ DSH Desktop 0.3.0-rc.4 新任务默认使用 `tiered`。沙箱内读写不调用
 - `Delegate：让 DSH 复现这个问题，先给我最小复现和证据。`
 - `Solo：这次你亲自修改，不要调用外部模型。`
 
-详见 [Skill](SKILL.md)、[命令与故障处理](references/cli.md) 和 [其他 Skill 协作方式](references/workflows.md)。
+详见 [Skill](skills/dsh-dispatcher/SKILL.md)、[命令与故障处理](skills/dsh-dispatcher/references/cli.md) 和 [其他 Skill 协作方式](skills/dsh-dispatcher/references/workflows.md)。

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as usageModule from '../scripts/usage.mjs';
+import * as usageModule from '../skills/dsh-dispatcher/scripts/usage.mjs';
 
 const { addUsage } = usageModule;
 const EMPTY = {

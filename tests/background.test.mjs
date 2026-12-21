@@ -6,10 +6,10 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
-import {createApprovals} from '../scripts/approvals.mjs';
-import {observe} from '../scripts/observe.mjs';
+import {createApprovals} from '../skills/dsh-dispatcher/scripts/approvals.mjs';
+import {observe} from '../skills/dsh-dispatcher/scripts/observe.mjs';
 
-const cli=fileURLToPath(new URL('../scripts/dispatch.mjs',import.meta.url));
+const cli=fileURLToPath(new URL('../skills/dsh-dispatcher/scripts/dispatch.mjs',import.meta.url));
 function setup(t){
   const home=mkdtempSync(join(tmpdir(),'background-test-'));
   const workspace=join(home,'示例');

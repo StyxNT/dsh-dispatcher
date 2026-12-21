@@ -31,7 +31,7 @@ import {
   APPROVAL_PERMISSION_LABELS,
   APPROVAL_NATIVE_LABELS,
   APPROVAL_REVIEW_LABELS,
-} from '../web/approvals.mjs';
+} from '../skills/dsh-dispatcher/web/approvals.mjs';
 
 const uuid = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const at = '2025-02-03T04:05:06.000Z';
@@ -573,7 +573,7 @@ test('approvalHistory preserves target and risk together on records and steps', 
 test('dashboard exposes sanitized approvals in detail/round views and only waiting state in list', async t => {
   const base = mkdtempSync(join(tmpdir(), 'approvals-'));
   process.env.DISPATCHER_HOME = base;
-  const {createDashboard} = await import('../scripts/dashboard.mjs');
+  const {createDashboard} = await import('../skills/dsh-dispatcher/scripts/dashboard.mjs');
   const http = createDashboard();
   await new Promise(resolve => http.listen(0, '127.0.0.1', resolve));
   t.after(() => { http.close(); rmSync(base, {recursive: true, force: true}); });
@@ -694,9 +694,9 @@ test('dashboard exposes sanitized approvals in detail/round views and only waiti
 });
 
 test('panel wires approvals into dialogue and list without write actions', () => {
-  const panel = readFileSync(new URL('../web/panel.js', import.meta.url), 'utf8');
-  const css = readFileSync(new URL('../web/style.css', import.meta.url), 'utf8');
-  const dashboard = readFileSync(new URL('../scripts/dashboard.mjs', import.meta.url), 'utf8');
+  const panel = readFileSync(new URL('../skills/dsh-dispatcher/web/panel.js', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../skills/dsh-dispatcher/web/style.css', import.meta.url), 'utf8');
+  const dashboard = readFileSync(new URL('../skills/dsh-dispatcher/scripts/dashboard.mjs', import.meta.url), 'utf8');
   assert.match(panel, /from '\.\/approvals\.mjs'/);
   assert.match(panel, /approvalCard/);
   assert.match(panel, /approvals/);
@@ -711,9 +711,9 @@ test('panel wires approvals into dialogue and list without write actions', () =>
 });
 
 test('panel shows DSH sandbox and scheduler policy as three compact badges beside the detail title', () => {
-  const panel = readFileSync(new URL('../web/panel.js', import.meta.url), 'utf8');
-  const css = readFileSync(new URL('../web/style.css', import.meta.url), 'utf8');
-  const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+  const panel = readFileSync(new URL('../skills/dsh-dispatcher/web/panel.js', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../skills/dsh-dispatcher/web/style.css', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../skills/dsh-dispatcher/web/index.html', import.meta.url), 'utf8');
   assert.match(panel, /approvalModeLabel/);
   assert.match(panel, /approvalModeTitle/);
   assert.match(panel, /approvalBadges/);
@@ -743,7 +743,7 @@ test('panel shows DSH sandbox and scheduler policy as three compact badges besid
 });
 
 test('panel labels native_ask as a native request handed to the lead without unrated wording', () => {
-  const panel = readFileSync(new URL('../web/panel.js', import.meta.url), 'utf8');
+  const panel = readFileSync(new URL('../skills/dsh-dispatcher/web/panel.js', import.meta.url), 'utf8');
   const block = panel.match(/const historyLabels=\{([\s\S]*?)\};/);
   assert.ok(block, 'historyLabels block');
   const native = block[1].match(/native_ask:'([^']+)'/);
@@ -764,8 +764,8 @@ test('panel labels native_ask as a native request handed to the lead without unr
 });
 
 test('panel keeps target and risk together, shows history steps and explains empty approval records', () => {
-  const panel = readFileSync(new URL('../web/panel.js', import.meta.url), 'utf8');
-  const css = readFileSync(new URL('../web/style.css', import.meta.url), 'utf8');
+  const panel = readFileSync(new URL('../skills/dsh-dispatcher/web/panel.js', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../skills/dsh-dispatcher/web/style.css', import.meta.url), 'utf8');
   assert.match(panel, /const targetLabels=\{'workspace-write':'申请工作区写入','danger-full-access':'申请单次完全访问'\}/);
   assert.match(panel, /const riskLabels=\{low:'低风险',medium:'中风险',high:'高风险'\}/);
   assert.match(panel, /const target=targetLabels\[r\.target\];\s*if\(target\)name\.append\(el\('span','risk',target\)\)/);
@@ -781,8 +781,8 @@ test('panel keeps target and risk together, shows history steps and explains emp
 });
 
 test('panel adds a clickable detail toggle and shows redacted operation, advice, reason, verdict and process', () => {
-  const panel = readFileSync(new URL('../web/panel.js', import.meta.url), 'utf8');
-  const css = readFileSync(new URL('../web/style.css', import.meta.url), 'utf8');
+  const panel = readFileSync(new URL('../skills/dsh-dispatcher/web/panel.js', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../skills/dsh-dispatcher/web/style.css', import.meta.url), 'utf8');
   assert.match(panel, /const detailValue=value=>typeof value==='string'&&value\.trim\(\)\?value:'未记录'/);
   assert.match(panel, /const decisionValue=value=>value==='allow'\?'建议允许':value==='deny'\?'建议拒绝':'未记录'/);
   assert.match(panel, /function approvalDetail\(r,mode,approvalVersion,hasSteps\)/);

@@ -1,11 +1,11 @@
 ---
-name: agent-dispatcher
+name: dsh-dispatcher
 description: "由主代理规划软件开发任务，委派 DeepSeek Harness (DSH) 做代码调查、实现、测试和返工，再独立验收。适用于默认协作开发、显式派工和与 TDD、排障、原型等 Skill 组合。纯咨询、只规划、要求亲自执行时不启动外部任务。"
 ---
 
-# Agent Dispatcher
+# DSH Dispatcher
 
-首次安装、换机或检查环境时，先执行 [安装与验收清单](references/install.md)。只有本文件时，从 [GitHub 仓库](https://github.com/StyxNT/agent-dispatcher) 获取完整目录。
+首次安装、换机或检查环境时，先执行 [安装与验收清单](references/install.md)。只有本文件时，从 [GitHub 仓库](https://github.com/StyxNT/dsh-dispatcher) 获取完整目录。
 
 任意具备读取本 Skill 和执行 CLI 权限的主代理均可调用。主代理负责需求、设计、决策、拆解、审查与最终交付。DSH 是独立进程，只能看到它加载的项目规则、可读文件和本次任务。不要假定它继承了主代理的会话、权限或其他 Skill。
 

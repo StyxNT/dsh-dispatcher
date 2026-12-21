@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { approvalsCommand, createApprovals } from '../scripts/approvals.mjs';
+import { approvalsCommand, createApprovals } from '../skills/dsh-dispatcher/scripts/approvals.mjs';
 
 const FILE = 'example.txt';
 const JUSTIFY = 'temporary-sample-write';

@@ -248,7 +248,7 @@ export function createDashboard() {
           types[name.split('.').at(-1)]);
       }
       if(req.headers['x-dispatcher']!=='local')return send(403,{});
-      if(req.url==='/api/health' && req.method==='GET')return send(200,{service:'agent-dispatcher',pid:process.pid});
+      if(req.url==='/api/health' && req.method==='GET')return send(200,{service:'dsh-dispatcher',pid:process.pid});
       if(req.url==='/api/stop' && req.method==='POST'){
         send(200,{stopped:true});server.close();return;
       }
@@ -282,7 +282,7 @@ export async function dashboard(action) {
   const api=async (op,method='GET')=>(await fetch(url+'/api/'+op,{method,headers:{'X-Dispatcher':'local'},
     redirect:'error',signal:AbortSignal.timeout(1200)})).json();
   async function health(){
-    try {const info=await api('health');return info.service==='agent-dispatcher'?info:null;} catch{return null;}
+    try {const info=await api('health');return info.service==='dsh-dispatcher'?info:null;} catch{return null;}
   }
   let info=await health();
   if(action==='stop')return info?api('stop','POST'):{stopped:true};

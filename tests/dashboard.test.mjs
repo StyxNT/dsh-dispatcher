@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 test('dashboard presents safe status, history, diff and guarded cancellation',async t=>{
   const base=mkdtempSync(join(tmpdir(),'monitor-'));
   process.env.DISPATCHER_HOME=base;
-  const {createDashboard}=await import('../scripts/dashboard.mjs');
+  const {createDashboard}=await import('../skills/dsh-dispatcher/scripts/dashboard.mjs');
   const http=createDashboard();
   await new Promise(resolve=>http.listen(0,'127.0.0.1',resolve));
   t.after(()=>{ http.close();rmSync(base,{recursive:true,force:true}); });

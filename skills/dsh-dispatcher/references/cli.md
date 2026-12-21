@@ -3,7 +3,7 @@
 需要 Node.js 22+、Git 和支持 Headless JSON、会话恢复、权限选项的 DSH。Windows 用 PowerShell 7。把 `$skill` 指向实际 Skill 根目录。命令保持在目标项目根目录执行。
 
 ```powershell
-$skill = Join-Path $HOME '.agents/skills/agent-dispatcher' # 示例路径，按实际 Skill 目录替换
+$skill = Join-Path $HOME '.agents/skills/dsh-dispatcher' # 示例路径，按实际 Skill 目录替换
 $cli = Join-Path $skill 'scripts/dispatch.mjs'
 node $cli doctor
 $id = 'task-' + [guid]::NewGuid().ToString('N')
@@ -36,7 +36,7 @@ node $cli cancel $id
 - 需要隔离时为写任务传 `"workMode":"worktree"`，从干净仓库的 HEAD 创建独立 detached worktree。只读任务在原目录执行。续派沿用原模式和目录。
 - `cancel` 发送取消请求，等状态结束再操作。强制关闭终端可能留下锁，确认没有仍在工作的进程后再人工恢复，禁止盲删。
 - 只有退出码 0、会话匹配且收到完成事件和非空报告时返回 `reported`。超出文件范围或改动 Git 基线将失败。`failed`、`timeout`、`cancelled` 都不是验收通过。确认会话可恢复、工作区未移动且无越界变更后，可在相同权限内重试。
-- Windows 状态根目录为用户的 `AppData/Local/agent-dispatcher`，其他系统为 `~/.local/state/agent-dispatcher`。可用绝对路径 `DISPATCHER_HOME` 替换。`tasks/<id>` 保存每轮报告和当前状态。DSH 自身还会独立保存会话。报告可能含路径和业务信息，不要发布。历史报告不保存原始工具流。需要人工审批时临时保存待确认参数，详见下节。
+- Windows 状态根目录为用户的 `AppData/Local/dsh-dispatcher`，其他系统为 `~/.local/state/dsh-dispatcher`。可用绝对路径 `DISPATCHER_HOME` 替换。`tasks/<id>` 保存每轮报告和当前状态。DSH 自身还会独立保存会话。报告可能含路径和业务信息，不要发布。历史报告不保存原始工具流。需要人工审批时临时保存待确认参数，详见下节。
 
 ## 主任务分组
 
@@ -68,7 +68,7 @@ $batch.events
 - `approval_required` 附阶段、请求 UUID、风险和过期时间。先用 `pending` 确认当前参数。转交用户后同一请求会再次通知。保存未决事项，等待用户实际答复。
 - `completed` 表示 `reported`，用 `result` 获取报告并独立复验。`failed`、`timeout`、`cancelled`、`interrupted` 用 `status` 诊断。同一 ID 续派时轮次递增。
 - `idle` 表示立即检查暂无新事件。`wait_timeout` 表示本次等待到期，任务照常运行。只有 `wait` 接受 `--timeout`，单位为整秒，默认 60，范围 0–3600，0 仅检查一次。`settled` 表示没有运行中任务和新事件。不要反复等待已结束的组。
-- `--cursor` 在两个命令间通用。先处理或登记整批再传入返回的游标。不要混用不同会话的游标。丢失游标时不传，重新发现当前待办和最新终态。普通工具进度用 `status` 查看。详见 [设计文档](../docs/background-dispatch.md)。
+- `--cursor` 在两个命令间通用。先处理或登记整批再传入返回的游标。不要混用不同会话的游标。丢失游标时不传，重新发现当前待办和最新终态。普通工具进度用 `status` 查看。详见 [设计文档](https://github.com/StyxNT/dsh-dispatcher/blob/main/docs/background-dispatch.md)。
 
 ## 三级权限审批
 
@@ -101,7 +101,7 @@ $batch.events
 
 `lead` 是只用于展示的主代理宿主快照。支持 `agent`（codex、claude、other）、`sandbox`（read-only、workspace-write、danger-full-access）、`policy`（on-request、on-failure、untrusted、never）和 `reviewer`（auto_review、user）。初次派工可使用 JSON 字段，续派可在本次命令环境中传入 `DISPATCHER_LEAD` JSON。初次字段优先。未提供时不沿用上轮，也不影响任何授权。禁止写入路径、命令、账号或规则全文。
 
-收到 `native: true` 事件时核对 `target`。`tiered`、`graded` 和 `supervised` 可同时带有模型风险等级 `risk`。用 `pending` 查看工作目录、原始工具参数和理由。请求扩大的是单次工具权限，命令自身仍可能启动其他进程。详见 [授权边界](../docs/permissions.md)。
+收到 `native: true` 事件时核对 `target`。`tiered`、`graded` 和 `supervised` 可同时带有模型风险等级 `risk`。用 `pending` 查看工作目录、原始工具参数和理由。请求扩大的是单次工具权限，命令自身仍可能启动其他进程。详见 [授权边界](https://github.com/StyxNT/dsh-dispatcher/blob/main/docs/permissions.md)。
 
 主代理收到审批事件后查看 `node $cli pending $id`，在同一轮内根据返回的请求 UUID 做一次决定。每个 UUID 独立，不能整批批准。下表中的 `$request` 是已核对的单个 UUID。
 

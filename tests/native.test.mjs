@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {installBridge} from '../scripts/native-plugin.mjs';
-import {leadSnapshot,leadLabel,approvalHistory} from '../web/approvals.mjs';
+import {installBridge} from '../skills/dsh-dispatcher/scripts/native-plugin.mjs';
+import {leadSnapshot,leadLabel,approvalHistory} from '../skills/dsh-dispatcher/web/approvals.mjs';
 
 function fixture(ask=async()=>true,mode='sandbox'){
   const handlers={}, forwarded=[], controller=new AbortController();

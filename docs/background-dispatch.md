@@ -54,7 +54,7 @@ flowchart TD
 
 主代理的一条任务会话可以包含多次派工，每次派工又可以包含多轮续派。任务列表按宿主会话标识归组。标题只用于显示，重命名不会拆组。工作区是独立筛选项，一条会话可以同时涉及多个工作区。宿主绑定优先于历史人工标签，续派不重写绑定。旧任务需要按原始派工记录确定归属，不通过时间、仓库或相同标题猜测。
 
-看板分组不授予权限，也不会自动扩大等待或取消范围。主代理可在同一会话内分批观察正在负责的任务。具体字段和绑定入口见 [主任务分组](../references/cli.md#主任务分组)。
+看板分组不授予权限，也不会自动扩大等待或取消范围。主代理可在同一会话内分批观察正在负责的任务。具体字段和绑定入口见 [主任务分组](../skills/dsh-dispatcher/references/cli.md#主任务分组)。
 
 ## 一次并发派工
 
@@ -87,14 +87,14 @@ sequenceDiagram
 
 | 入口 | 所在模块 | 约定 |
 | --- | --- | --- |
-| `start ID`、`run ID --background` | [background.mjs](../scripts/background.mjs) | 以原任务 JSON 为标准输入。子进程确认启动后，启动器断开 IPC 并退出 |
-| `resume ID --background` | [dispatch.mjs](../scripts/dispatch.mjs) | 以返工反馈为标准输入。复用会话、审批模式与工作树，轮次加一 |
-| `events`、`wait` | [observe.mjs](../scripts/observe.mjs) | 单任务传 ID，多任务传 `--any ID1 ID2 …`。每组最多 64 个不同 ID，未知 ID 会让整次查询失败 |
-| 等待及资源释放 | [watch.mjs](../scripts/watch.mjs) | 文件通知唤醒，定时重读兜底。等待结束关闭监听和计时器 |
-| `pending`、`decide` | [approvals.mjs](../scripts/approvals.mjs) | 按请求 UUID 与当前阶段提交一次决定。单次授权不改变会话的常驻权限 |
-| `status`、`result`、`review` | [dispatch.mjs](../scripts/dispatch.mjs) | 状态用于诊断，报告用于核验，验收结论由主代理单独写入 |
+| `start ID`、`run ID --background` | [background.mjs](../skills/dsh-dispatcher/scripts/background.mjs) | 以原任务 JSON 为标准输入。子进程确认启动后，启动器断开 IPC 并退出 |
+| `resume ID --background` | [dispatch.mjs](../skills/dsh-dispatcher/scripts/dispatch.mjs) | 以返工反馈为标准输入。复用会话、审批模式与工作树，轮次加一 |
+| `events`、`wait` | [observe.mjs](../skills/dsh-dispatcher/scripts/observe.mjs) | 单任务传 ID，多任务传 `--any ID1 ID2 …`。每组最多 64 个不同 ID，未知 ID 会让整次查询失败 |
+| 等待及资源释放 | [watch.mjs](../skills/dsh-dispatcher/scripts/watch.mjs) | 文件通知唤醒，定时重读兜底。等待结束关闭监听和计时器 |
+| `pending`、`decide` | [approvals.mjs](../skills/dsh-dispatcher/scripts/approvals.mjs) | 按请求 UUID 与当前阶段提交一次决定。单次授权不改变会话的常驻权限 |
+| `status`、`result`、`review` | [dispatch.mjs](../skills/dsh-dispatcher/scripts/dispatch.mjs) | 状态用于诊断，报告用于核验，验收结论由主代理单独写入 |
 
-兼容已有前台入口。后台和前台共享执行、审批、取消和归档路径。审查插件有独立通道，启动器退出不会关闭它。启动回执在 DSH 连接之前发出，启动命令的退出码只表示本次调用的结果。所有任务可在现有面板中查看，无需启动面板才能调度。详见 [CLI 操作示例](../references/cli.md#统一事件等待)。
+兼容已有前台入口。后台和前台共享执行、审批、取消和归档路径。审查插件有独立通道，启动器退出不会关闭它。启动回执在 DSH 连接之前发出，启动命令的退出码只表示本次调用的结果。所有任务可在现有面板中查看，无需启动面板才能调度。详见 [CLI 操作示例](../skills/dsh-dispatcher/references/cli.md#统一事件等待)。
 
 ## 什么值得唤醒主代理
 

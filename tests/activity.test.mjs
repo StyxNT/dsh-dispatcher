@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {collectActivity} from '../scripts/activity.mjs';
+import {collectActivity} from '../skills/dsh-dispatcher/scripts/activity.mjs';
 
 test('order blocks around tool calls and omit duplicated final text and raw output',()=>{
   let result;

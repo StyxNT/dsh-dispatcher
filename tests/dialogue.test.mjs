@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sanitizeText, sanitizeEntry } from '../scripts/dialogue.mjs';
+import { sanitizeText, sanitizeEntry } from '../skills/dsh-dispatcher/scripts/dialogue.mjs';
 
 test('sanitizeText keeps normal lines and reports intact', () => {
   const report = 'TAP version 13\r\n# tests 2\r\nok 1 - parses request body\r\nok 2 - tokenizer handles input\r\nauthor: agent\r\n';

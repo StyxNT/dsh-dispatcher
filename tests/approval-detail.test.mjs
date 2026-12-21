@@ -4,9 +4,9 @@ import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createApprovals} from '../scripts/approvals.mjs';
-import {operationOf,reviewDetail,attachDetails} from '../scripts/approval-detail.mjs';
-import {approvalHistory} from '../web/approvals.mjs';
+import {createApprovals} from '../skills/dsh-dispatcher/scripts/approvals.mjs';
+import {operationOf,reviewDetail,attachDetails} from '../skills/dsh-dispatcher/scripts/approval-detail.mjs';
+import {approvalHistory} from '../skills/dsh-dispatcher/web/approvals.mjs';
 
 test('denied operations stay scoped to their call in local dialogue history',t=>{
   const dir=mkdtempSync(join(tmpdir(),'review-preview-'));

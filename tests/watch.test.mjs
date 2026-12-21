@@ -4,7 +4,7 @@ import { EventEmitter, getEventListeners } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { watchUntil } from '../scripts/watch.mjs';
+import { watchUntil } from '../skills/dsh-dispatcher/scripts/watch.mjs';
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
