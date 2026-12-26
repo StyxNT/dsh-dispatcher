@@ -1,6 +1,7 @@
 import {existsSync,realpathSync,statSync} from 'node:fs';
 import {join,relative,isAbsolute} from 'node:path';
 import {home,defaultApproval,clean} from './dsh.mjs';
+import {defaults,modelOptions} from './settings.mjs';
 import {git,inside} from './changes.mjs';
 import {writerLock} from './baseline.mjs';
 import {readStatus} from './lifecycle.mjs';
@@ -21,7 +22,7 @@ export function plan(spec,rt,id='plan') {
       timeout < 1 || timeout > 7200) throw Error('Invalid workspace, role, workflow, task or timeout');
   if (spec.title !== undefined && (typeof spec.title !== 'string' || !spec.title.trim() || spec.title.length > 70))
     throw Error('Expected a short public title (1-70 characters)');
-  if (Object.keys(spec).some(k => !['workspace','projectRoot','parent','role','scope','workflow','timeout','task','title','approval','permission','approvalTimeout','lead','workMode','baseline','saveBaseline','requiredChecks','budget','retention','dependsOn'].includes(k)))
+  if (Object.keys(spec).some(k => !['model','reasoningEffort','workspace','projectRoot','parent','role','scope','workflow','timeout','task','title','approval','permission','approvalTimeout','lead','workMode','baseline','saveBaseline','requiredChecks','budget','retention','dependsOn'].includes(k)))
     throw Error('Unknown task field');
   if (spec.approval==='sandbox') throw Error('sandbox is retired for new jobs. Choose strict, tiered, graded or supervised.');
   if (spec.approval !== undefined && !['strict','tiered','graded','supervised'].includes(spec.approval))
@@ -31,15 +32,17 @@ export function plan(spec,rt,id='plan') {
   if(!Number.isInteger(approvalTimeout)||approvalTimeout<1||approvalTimeout>300)
     throw Error('Approval timeout must be 1–300 seconds');
   const write = permission==='workspace-write';
-  const workMode=spec.workMode===undefined?'direct':spec.workMode;
+  const repo = realpathSync(workspace);
+  if(!statSync(repo).isDirectory())throw Error('Expected a workspace directory');
+  const settings=defaults(repo,defaultApproval(rt));
+  const model=modelOptions({...settings,...spec});
+  const workMode=spec.workMode===undefined?(write?settings.workMode:'direct'):spec.workMode;
   if (!['direct','worktree'].includes(workMode)||(!write&&workMode==='worktree'))
     throw Error('Expected direct or worktree (write tasks only)');
   if (!Array.isArray(scope) || (write && !scope.length) ||
       scope.some(s => typeof s !== 'string' || s.split('/').some(p =>
         !p || /^(?:\.{1,2}|\.git)$/i.test(p) || /[\\:*?"<>|\x00-\x1f]/.test(p) || /[. ]$/.test(p))))
     throw Error('Use explicit repository-relative scope entries with forward slashes');
-  const repo = realpathSync(workspace);
-  if(!statSync(repo).isDirectory())throw Error('Expected a workspace directory');
   if (!isAbsolute(home) || inside(repo,root)) throw Error('Use an absolute dispatcher state path outside the workspace');
   if (write && relative(repo,realpathSync(git(repo,'rev-parse','--show-toplevel'))) !== '')
     throw Error('Write tasks need a Git root and external dispatcher state');
@@ -64,8 +67,8 @@ export function plan(spec,rt,id='plan') {
   if(spec.lead!==undefined&&!leadSnapshot(spec.lead))throw Error('Invalid lead permission metadata');
   if(spec.projectRoot!==undefined&&(!isAbsolute(spec.projectRoot)||!statSync(spec.projectRoot).isDirectory()))
     throw Error('Expected an absolute project directory');
-  const approval=spec.approval??(write?defaultApproval(rt):'strict');
-  return {repo,role,workMode,scope,workflow,timeout,title:clean(spec.title||id),permission,approvalTimeout,base,
+  const approval=spec.approval??(write?settings.approval:'strict');
+  return {...model,repo,role,workMode,scope,workflow,timeout,title:clean(spec.title||id),permission,approvalTimeout,base,
     approval,approvalVersion:approval==='tiered'?3:2,
     budget:budgetOf(spec.budget),baseline,saveBaseline,retention,requiredChecks,dependsOn};
 }

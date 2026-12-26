@@ -2,6 +2,7 @@ import {setupOverview,reviewNotes} from './overview.mjs';
 import {setupSplitter} from './splitter.mjs';
 import {phase,group,viewOf,parentOf} from './filter.mjs';
 import {visibleApprovals,approvalSummary,approvalStatus,APPROVAL_ACTOR_LABELS,APPROVAL_STAGE_LABELS,approvalModeLabel,approvalModeTitle,isApprovalMode,isLegacyApproval,approvalBadges,leadLabel} from './approvals.mjs';
+import {parseReport,formatValue} from './report.mjs';
 const $=id=>document.getElementById(id);
 const labels={running:'运行中',pending:'待验收',accepted:'已通过',revise:'待返工',
   interrupted:'已中断',cancelled:'已停止',failed:'失败',timeout:'已超时'};
@@ -286,7 +287,9 @@ function fill(j,latest){
   $('parentLink').replaceChildren(icon('branch'),el('span','',j.parentTitle||''));
   $('parentLink').title='查看此主任务在全部工作区的派工 · '+(j.parentTitle||'');
   $('badge').replaceChildren(badge(j));
-  $('meta').textContent=j.id+'  ·  '+new Date(j.started).toLocaleString('zh-CN',{hour12:false})+(j.preset==='flash-max'?'  ·  DeepSeek Flash · max':'');
+  const model=j.model==='deepseek-flash'?'DeepSeek Flash':j.model;
+  const preset=model?model+' · '+j.reasoningEffort:j.preset==='flash-max'?'DeepSeek Flash · max':'';
+  $('meta').textContent=j.id+'  ·  '+new Date(j.started).toLocaleString('zh-CN',{hour12:false})+(preset?'  ·  '+preset:'');
   const kind={rework:'返工',continue:'继续开发',retry:'重试'}[j.roundKind];
   if(kind)$('meta').textContent+=' · '+kind;
   $('stop').hidden=j.status!=='running'||!!round;
@@ -323,8 +326,8 @@ function drawDiff(files){
  if(!files.length)$('body').append(el('div','empty','当前工作区没有可预览的变更'));
 }
 // Only create text and formatting nodes. No remote resources or executable markup.
-function prose(text){
- const box=el('div','prose');
+function prose(text,cls='prose'){
+ const box=el('div',cls);
  let code=null;
  for(const line of text.split(/\r?\n/)){
    if(/^\s*```/.test(line)){
@@ -343,7 +346,135 @@ function prose(text){
  }
  return box;
 }
-function messageCard(who,label,at,content,truncated,placeholder){
+function reportItems(items){
+ const list=el('ul','reportList');
+ for(const item of items){
+  const row=el('li');
+  if(item.json)row.append(el('pre','reportValue',item.text));
+  else row.textContent=item.text||'（空）';
+  list.append(row);
+ }
+ return list;
+}
+function reportExtra(entries){
+ const list=el('dl','reportExtra');
+ for(const entry of entries)list.append(el('dt','',entry.key||'（空字段）'),el('dd','',entry.text||'（空）'));
+ return list;
+}
+function reportField(label,value){
+ const row=el('div','findingField');
+ row.append(el('strong','',label),el('span','',value.formatted?value.text:(value.text||'（空）')));
+ return row;
+}
+function reportCard(text){
+ const model=parseReport(text);
+ if(model.kind==='text')return prose(text);
+ const box=el('div','prose report');
+ if(model.kind==='malformed'){
+  box.append(el('p','reportNote','回复不是合法 JSON 报告，以下按原文显示。'),el('pre','reportRaw',text));
+  return box;
+ }
+ if(model.kind==='json'){
+  box.append(el('p','reportNote','未识别的 JSON 内容，按格式化文本显示。'),el('pre','reportValue',formatValue(model.value)));
+  const fold=el('details','reportSource');
+  fold.append(el('summary','','查看原文'),el('pre','reportRaw',text));
+  box.append(fold);
+  return box;
+ }
+ const head=el('div','reportHead');
+ if(model.outcome){
+  const mark=el('span','reportOutcome '+model.outcome.tone,model.outcome.label);
+  if(!model.outcome.known)mark.title='原始结果：'+formatValue(model.outcome.value);
+  head.append(mark);
+ }else head.append(el('span','reportOutcome unknown','结果状态未记录'));
+ box.append(head);
+ if(model.summary){
+  const section=el('section','reportSection');
+  section.append(el('h4','reportTitle','摘要'));
+  section.append(model.summary.formatted?el('pre','reportValue',model.summary.text):prose(model.summary.text||'（空）','reportText'));
+  box.append(section);
+ }
+ for(const [key,title] of [['blockers','阻塞项'],['risks','风险'],['skipped','跳过项']]){
+  const items=model[key];
+  if(!Array.isArray(items)||!items.length)continue;
+  const section=el('section','reportSection');
+  section.append(el('h4','reportTitle',title+'（'+items.length+'）'),reportItems(items));
+  box.append(section);
+ }
+ if(Array.isArray(model.changedFiles)&&model.changedFiles.length){
+  const section=el('section','reportSection');
+  section.append(el('h4','reportTitle','变更文件（'+model.changedFiles.length+'）'));
+  const list=el('ul','reportList reportFiles');
+  for(const file of model.changedFiles){
+   const row=el('li');
+   if(file.json)row.append(el('pre','reportValue',file.text));
+   else row.append(el('code','reportFile',file.text||'（空）'));
+   list.append(row);
+  }
+  section.append(list);
+  box.append(section);
+ }
+ if(Array.isArray(model.checks)&&model.checks.length){
+  const section=el('section','reportSection');
+  section.append(el('h4','reportTitle','验证命令（'+model.checks.length+'）'));
+  const list=el('div','reportChecks');
+  for(const check of model.checks){
+   const row=el('div','reportCheck'),line=el('div','checkHead');
+   line.append(el('span','checkExit '+check.tone,check.exitText),el('code','checkCommand',check.command));
+   row.append(line);
+   if(check.extra.length)row.append(reportExtra(check.extra));
+   list.append(row);
+  }
+  section.append(list);
+  box.append(section);
+ }
+ if(Array.isArray(model.findings)){
+  const section=el('section','reportSection');
+  section.append(el('h4','reportTitle','审查发现（'+model.findings.length+'）'));
+  if(!model.findings.length)section.append(el('p','reportEmpty','未发现问题'));
+  for(const finding of model.findings){
+   const card=el('div','reportFinding');
+   if(!finding.structured){
+    card.append(el('pre','reportValue',finding.text));
+    section.append(card);
+    continue;
+   }
+   const line=el('div','findingHead');
+   let hasHead=false;
+   if(finding.severity){
+    line.append(el('span','findingSeverity '+finding.severity.tone,finding.severity.label));
+    hasHead=true;
+   }
+   if(finding.location){
+    line.append(el('span','findingLocation',finding.location.formatted?finding.location.text:(finding.location.text||'（空）')));
+    hasHead=true;
+   }
+   if(hasHead)card.append(line);
+   if(finding.impact)card.append(reportField('影响',finding.impact));
+   if(finding.evidence)card.append(reportField('证据',finding.evidence));
+   if(finding.extra.length)card.append(reportExtra(finding.extra));
+   section.append(card);
+  }
+  box.append(section);
+ }
+ for(const [key,title] of [['sources','依据来源'],['hypotheses','假设']]){
+  const items=model[key];
+  if(!Array.isArray(items)||!items.length)continue;
+  const section=el('section','reportSection');
+  section.append(el('h4','reportTitle',title+'（'+items.length+'）'),reportItems(items));
+  box.append(section);
+ }
+ if(model.extra.length){
+  const section=el('section','reportSection');
+  section.append(el('h4','reportTitle','其他字段'),reportExtra(model.extra));
+  box.append(section);
+ }
+ const fold=el('details','reportSource');
+ fold.append(el('summary','','查看报告原文'),el('pre','reportRaw',text));
+ box.append(fold);
+ return box;
+}
+function messageCard(who,label,at,content,truncated,placeholder,asReport=false){
  const isLead=who==='主代理';
  const card=el('article','message '+(isLead?'lead':'dsh'));
  const head=el('div','msgHead'), avatar=el('span','avatar');
@@ -352,7 +483,7 @@ function messageCard(who,label,at,content,truncated,placeholder){
  head.append(title,el('span','',label));
  if(at)head.append(el('time','',time(at)));
  const body=el('div','msgBody');
- body.append(head,content?prose(content):el('p','missing',placeholder));
+ body.append(head,content?(asReport?reportCard(content):prose(content)):el('p','missing',placeholder));
  if(truncated)body.append(el('p','missing','内容过长，已截断。'));
  card.append(avatar,body);
  return card;
@@ -540,7 +671,7 @@ async function loadDialogue(path,j,v){
    const approvals=approvalCard(visible,previous,j.reviewTokens,j.approval,d.historyUnavailable,j.approvalVersion);
    if(approvals)cards.push(approvals);
    cards.push(messageCard('DSH',d.reply?'执行报告':waiting?'执行中':(labels[phase(j)]||'未返回'),j.finished,
-     d.reply,d.replyTruncated,waiting?(j.cancelling?'正在停止任务…':'等待 DSH 返回下一步…'):'本轮没有收到最终回复。'));
+     d.reply,d.replyTruncated,waiting?(j.cancelling?'正在停止任务…':'等待 DSH 返回下一步…'):'本轮没有收到最终回复。',true));
    reviewNotes(el,cards,j,d,time);
    if(!d.reviews?.length && j.review && j.reviewedAt){
      const review=el('div','decision '+(j.review==='accept'?'done':''));

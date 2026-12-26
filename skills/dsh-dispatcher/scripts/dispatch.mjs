@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync,
   writeFileSync, unlinkSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import {configure,modelOptions} from './settings.mjs';
 import {cleanup} from './cleanup.mjs';
 import {git,inspect} from './changes.mjs';
 import {json,summary,current,readStatus,listJobs,brief,locked,recordReview,resumeKind} from './lifecycle.mjs';
@@ -24,7 +25,7 @@ const worker = typeof process.send==='function' && ['run','resume'].includes(op)
   extra.length===1 && extra[0]==='--worker';
 let acknowledged=false;
 const root = join(home, 'tasks');
-const help = 'plan | status [ID|--current] [--brief] | pending --current | events/wait --current | archive/restore ID | cleanup ID [--worktree] [--apply] | doctor | dashboard [stop] | start ID < task.json | run ID [--background] < task.json | resume ID [--background] < feedback.txt | events (ID or --any IDs) [--cursor TOKEN] | wait (ID or --any IDs) [--cursor TOKEN] [--timeout SECONDS] | bind [IDs...] | group ID < parent.json | status [ID] | result ID | cancel ID | pending ID | decide ID UUID allow|deny|escalate|user-allow|user-deny | review ID accept|revise --attempt N [--evidence] [--correct]';
+const help = 'configure [--apply] < settings.json | plan | status [ID|--current] [--brief] | pending --current | events/wait --current | archive/restore ID | cleanup ID [--worktree] [--apply] | doctor | dashboard [stop] | start ID < task.json | run ID [--background] < task.json | resume ID [--background] < feedback.txt | events (ID or --any IDs) [--cursor TOKEN] | wait (ID or --any IDs) [--cursor TOKEN] [--timeout SECONDS] | bind [IDs...] | group ID < parent.json | status [ID] | result ID | cancel ID | pending ID | decide ID UUID allow|deny|escalate|user-allow|user-deny | review ID accept|revise --attempt N [--evidence] [--correct]';
 const output = value => console.log(JSON.stringify(value, null, 2));
 function save(file, value) {
   const tmp = file + '.' + randomUUID();
@@ -71,6 +72,8 @@ function query(){
 
 async function main() {
   if (!op || op === '--help') return console.log(help);
+  if(op==='configure'&&(!id||id==='--apply')&&!extra.length)
+    return output(configure(realpathSync(process.cwd()),JSON.parse(input()),id==='--apply'));
   if (op === 'doctor' && !id) return output(doctor(runtime()));
   if (op === 'dashboard' && (!id || id === 'stop') && !extra.length) {
     const { dashboard } = await import('./dashboard.mjs');
@@ -85,7 +88,7 @@ async function main() {
     const baseline=overlap.length?signature(j,before):undefined;
     const {pendingDependencies,writerBusy}=preflight(j);
     const compatible=approval==='strict'||info.reviewCompatible;
-    return output({runtime:info.source,version:info.version,compatible,permission:j.permission,approval,workMode:j.workMode,
+    return output({runtime:info.source,version:info.version,compatible,model:j.model,reasoningEffort:j.reasoningEffort,permission:j.permission,approval,workMode:j.workMode,
       base:j.base,branch:before?.branch,overlap,baseline,pendingDependencies,writerBusy,
       ready:compatible&&!pendingDependencies.length&&!writerBusy&&(!overlap.length&&!j.baseline||!!baseline&&j.baseline===baseline)});
   }
@@ -219,7 +222,7 @@ async function main() {
       j.approvals=[];
       j.historyVersion=0;
       j.reviewTokens=null;
-      j.preset='flash-max';
+      Object.assign(j,modelOptions({model:j.model??'deepseek-flash',reasoningEffort:j.reasoningEffort??'max'}));
       j.activityVersion=0;
       delete j.activityError;
       const activity=j.retention==='metadata'||process.env.DISPATCHER_ACTIVITY==='off' ? null : collectActivity(data=>{

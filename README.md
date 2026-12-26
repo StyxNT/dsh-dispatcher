@@ -6,7 +6,7 @@ DSH Dispatcher（`dsh-dispatcher`）是通用 Agent Skill，供任意具备读�
 
 ## 安装
 
-准备 Node.js 22+、Git 和已授权的 DSH。克隆仓库后，只将 `skills/dsh-dispatcher/` 链接或复制到宿主的 Skill 搜索目录，例如 `~/.agents/skills/dsh-dispatcher`。开发文档和测试保留在仓库根目录下。按 [运行时配置](skills/dsh-dispatcher/references/cli.md#运行时) 选择 DSH 入口，在仓库根执行以下检查。
+准备 Node.js 22+、Git 和已授权的 DSH。克隆仓库后，将 `skills/dsh-dispatcher/` 和 `skills/dsh-dispatcher-init/` 分别链接或复制到宿主的同一 Skill 搜索目录（如 `~/.agents/skills/`）。开发文档和测试保留在仓库根目录下。按 [运行时配置](skills/dsh-dispatcher/references/cli.md#运行时) 选择 DSH 入口，在仓库根执行以下检查。
 
 ```powershell
 node skills/dsh-dispatcher/scripts/dispatch.mjs doctor
@@ -14,7 +14,11 @@ node --test tests/*.test.mjs
 node skills/dsh-dispatcher/scripts/dispatch.mjs dashboard
 ```
 
-新任务和续派默认使用 DeepSeek Flash，思考强度为 `max`。预设仅在调度器启动的 Headless 进程中生效，需已授权的 `deepseek-account` 账号插件。
+### 初始化偏好
+
+新会话中调用 [`$dsh-dispatcher-init`](skills/dsh-dispatcher-init/SKILL.md)，例如「全局使用 Flash、max、direct、tiered，这个项目改用 worktree 和 strict」。也可以只设置其中一层。初始化会预览并将 [Auto 委派规则](skills/dsh-dispatcher/references/auto.md) 和设置写入选定的 AGENTS.md，保留原有内容。已安装主 Skill 的用户可单独补装初始化 Skill。
+
+[四项默认值](skills/dsh-dispatcher/references/cli.md#初始化与默认值) 按字段依次采用单次任务、项目、全局、内置值。新任务内置模型为 DeepSeek Flash，思考强度为 `max`。续派保留首轮设置。预设仅在调度器启动的 Headless 进程中生效，需已授权的 `deepseek-account` 账号插件。
 
 诊断命令验证 CLI 能力。测试使用本地替身，不会调用外部模型。真实派工会把任务及工具读取的相关内容发送给 DSH 配置的模型服务，并可能产生费用。
 
@@ -44,7 +48,7 @@ Auto 下主代理直接完成简单查询和局部小改，跨模块调查、实
 
 ## 三级权限审批
 
-DSH Desktop 0.3.0-rc.4 和 rc.5 的新写任务默认使用 `tiered` 第 3 版。沙箱内操作无需额外审查。提权时，低、中风险且 AI 明确允许的操作直接获得一次授权，含单次完全访问。中风险未放行交主代理，高风险、审查异常或参数变化直接拦截。旧任务保留原策略。只读默认 `strict`，显式改选 tiered 将允许单次提权。
+DSH Desktop 自 0.3.0-rc.4 起默认兼容，仍需通过插件握手。新写任务内置审批模式为 `tiered` 第 3 版。沙箱内操作无需额外审查。提权时，低、中风险且 AI 明确允许的操作直接获得一次授权，含单次完全访问。中风险未放行交主代理，高风险、审查异常或参数变化直接拦截。旧任务保留原策略。只读默认 `strict`，显式改选 tiered 将允许单次提权。
 
 `graded` 对每个受支持的工具调用做模型审查。低、中风险明确允许时自动放行，低、中风险的单次完全访问和未放行的中风险交主代理复核，高风险直接拒绝。`supervised` 要求主代理逐项确认可审调用，高风险直接拦截。模型异常或无效申请不放行。`strict` 关闭模型审查且禁止提权（独立 CLI 默认）。
 
@@ -56,7 +60,7 @@ DSH Desktop 0.3.0-rc.4 和 rc.5 的新写任务默认使用 `tiered` 第 3 版�
 
 收件箱左侧为任务列表，右侧默认打开派工对话。拖动中间的分隔条可以调整列表宽度，双击恢复默认。浏览器会记住所选工作区和列表宽度。点击“专注阅读”可暂时隐藏列表和摘要，按 Esc 返回。
 
-在“派工对话”中查看主代理本轮的派工指令或续派反馈、DSH 上报的思考与进度、工具调用、最终回复和主代理的验收状态。执行过程在运行时默认展开，结束后自动收起，点击即可回看。思考片段默认折叠。设置环境变量 `DISPATCHER_ACTIVITY=off` 可以关闭后续轮次的过程正文记录。对话只在本机显示，会尝试隐藏常见凭证，仍应避免在任务正文中写入敏感信息。
+在“派工对话”中查看主代理本轮的派工指令或续派反馈、DSH 上报的思考与进度、工具调用、最终回复和主代理的验收状态。结构化报告按摘要、风险、变更、命令退出码和审查发现等分区，可以展开查看原文。执行过程在运行时默认展开，结束后自动收起，点击即可回看。思考片段默认折叠。设置环境变量 `DISPATCHER_ACTIVITY=off` 可以关闭后续轮次的过程正文记录。对话只在本机显示，会尝试隐藏常见凭证，仍应避免在任务正文中写入敏感信息。
 
 派工时，主代理提供本机面板链接和关键进度更新。可在 [本地面板](http://127.0.0.1:47831/) 查看并行任务、文件操作、命令摘要、Token 用量、估算生成速度、缓存命中率、上下文占用、执行时间和实际代码变更，切换历史轮次、回放或停止任务。详见 [使用与隐私边界](skills/dsh-dispatcher/references/cli.md#本机任务监控)。
 

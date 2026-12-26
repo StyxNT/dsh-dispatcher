@@ -89,7 +89,7 @@ flowchart TD
 - `scope` 是写任务的提示和事后 Git 核验范围，不是操作系统级路径白名单。批准工作树外的操作可能留下 Git 无法检测的副作用，需独立核对目标。拒绝和取消都不会自动回滚已执行的操作。
 - 主代理和用户共享 300 秒审批时限，可通过 `approvalTimeout` 缩短。还要受任务总时限限制。`wait` 到期只结束观察。取消、失去 IPC 或超时不会自动放行。审批历史在每轮日志中保留，主代理仍须查看实际工具结果。
 - 本机用户和任务目录属于同一信任边界。不能凭展示字段证明用户身份或宿主授权。保持任务目录不受工作代理及不受信任进程写入。看板无法提交许可。
-- 审批适配器支持 DSH Desktop 0.3.0-rc.4 和 rc.5。升级时重新验证事件协议与工具语义。插件加载失败即停止派工，不自动降级。参考 [DSH 原生审批](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/interaction/user-approval/README.md) 和 [原生提权实现](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/sandbox/sandbox/src/escalation.ts)。
+- 审批适配器按语义版本接受 DSH Desktop ≥ 0.3.0-rc.4。后续版本默认兼容，实际验证过 rc.4 和 rc.5。升级时重新验证事件协议与工具语义。插件加载失败即停止派工，不自动降级。参考 [DSH 原生审批](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/interaction/user-approval/README.md) 和 [原生提权实现](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/sandbox/sandbox/src/escalation.ts)。
 
 ## 验收清单
 

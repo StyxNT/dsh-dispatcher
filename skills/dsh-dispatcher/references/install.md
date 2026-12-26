@@ -6,7 +6,7 @@
 
 - 检查 `node --version`（22 或更新）、`git --version`、Windows 下的 `$PSVersionTable.PSVersion`（7+）。不需要 npm install。缺依赖时通过用户认可的渠道安装。DSH 请从 [DeepSeek Harness 官方仓库](https://github.com/deepseek-ai/deepseek-harness) 获取，账号登录由用户在可信客户端完成。
 - 识别宿主的 Skill 搜索路径。下面以兼容 `~/.agents/skills` 的宿主为例。若宿主不支持 Skills，将仓库放在独立工具目录，并在获准的宿主指令中引用其 SKILL.md 绝对路径。不要放在业务仓库内。
-- 需要 GitHub 仓库读取权限。若已检出或目录是指向仓库的链接，直接复用，检查来源和本地修改，禁止覆盖。安装链接需指向 skills/dsh-dispatcher 子目录。旧链接若指向仓库根，先核对目标，再移除链接本身并重建，保留源目录。
+- 需要 GitHub 仓库读取权限。若已检出或目录是指向仓库的链接，直接复用，检查来源和本地修改，禁止覆盖。安装链接分别指向 skills/dsh-dispatcher 与 skills/dsh-dispatcher-init 子目录。旧链接若指向仓库根，先核对目标，再移除链接本身并重建，保留源目录。
 
 ```powershell
 $repo = Join-Path $HOME 'src/dsh-dispatcher' # 已检出时改为实际仓库根目录
@@ -22,6 +22,14 @@ if (!(Test-Path -LiteralPath $skill)) {
   $kind = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
   New-Item -ItemType $kind -Path $skill -Target $source -ErrorAction Stop
 }
+$init = Join-Path (Split-Path $skill) 'dsh-dispatcher-init'
+$initSource = Join-Path $repo 'skills/dsh-dispatcher-init'
+if (!(Test-Path "$initSource/SKILL.md")) { throw 'Missing setup skill' }
+if (!(Test-Path -LiteralPath $init)) {
+  $kind = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
+  New-Item -ItemType $kind -Path $init -Target $initSource -ErrorAction Stop
+}
+if (!(Test-Path "$init/SKILL.md")) { throw 'Check setup skill link' }
 $cli = Join-Path $skill 'scripts/dispatch.mjs'
 foreach ($item in 'SKILL.md','scripts/dispatch.mjs','scripts/flash-max.yml','references/cli.md','web/index.html') {
   if (!(Test-Path -LiteralPath (Join-Path $skill $item))) { throw "Missing $item" }
@@ -30,7 +38,7 @@ foreach ($item in 'SKILL.md','scripts/dispatch.mjs','scripts/flash-max.yml','ref
 
 ## 2. 选择一个运行时
 
-支持 Windows DSH Desktop 0.3.0-rc.4 和 0.3.0-rc.5。通过快捷方式目标或正在运行的应用确认主程序绝对路径，检查相邻的 resources/app.asar。不要猜路径或运行来源不明的文件。以下命令在新 PowerShell 会话运行，将占位符换成实际路径。
+Windows DSH Desktop 从 0.3.0-rc.4 起默认兼容。新版仍需验证 Headless 参数和审批插件握手。通过快捷方式目标或正在运行的应用确认主程序绝对路径，检查相邻的 resources/app.asar。不要猜路径或运行来源不明的文件。以下命令在新 PowerShell 会话运行，将占位符换成实际路径。
 
 ```powershell
 $exe = (Resolve-Path -LiteralPath '<DSH 桌面主程序绝对路径>').Path
@@ -40,7 +48,7 @@ node $cli doctor
 if ($LASTEXITCODE) { throw 'DSH probe failed' }
 ```
 
-确认返回 source 为 desktop、headless 为 true、defaultApproval 为 tiered。reviewCompatible 应为 true，version 应在 supportedReviewVersions 内，否则不能认为原生审批可用。不要自行降级、替换模型或更改权限。要让新会话也能找到桌面端，可在用户授权范围内保存路径。
+确认返回 source 为 desktop、headless 为 true、defaultApproval 为 tiered。reviewCompatible 应为 true，version 不低于 minimumReviewVersion，否则不能认为原生审批可用。不要自行降级、替换模型或更改权限。要让新会话也能找到桌面端，可在用户授权范围内保存路径。
 
 ```powershell
 $state = $env:DISPATCHER_HOME ?? (Join-Path $HOME 'AppData/Local/dsh-dispatcher')
@@ -67,7 +75,7 @@ try {
 node $cli dashboard
 ```
 
-测试使用本地替身，需允许子进程、临时 Git 工作树和本机监听。检查零失败和跳过数。面板返回本机 URL，确认能打开。禁止向公网转发。受限环境无法启动时单列为未验证。重载宿主或开启新会话，验证主代理可定位 SKILL.md 和 CLI。需要默认协作时才按授权合并 [Auto 规则](auto.md)，不要覆盖原指令。无自动会话标识的宿主按 [主任务分组](cli.md#主任务分组) 配置。
+测试使用本地替身，需允许子进程、临时 Git 工作树和本机监听。检查零失败和跳过数。面板返回本机 URL，确认能打开。禁止向公网转发。受限环境无法启动时单列为未验证。重载宿主或开启新会话，验证主代理可定位 SKILL.md 和 CLI。首次配置请在目标项目调用 `$dsh-dispatcher-init`，按授权选择项目、全局或两者。只要求安装时不写用户指令。无自动会话标识的宿主按 [主任务分组](cli.md#主任务分组) 配置。
 
 ## 4. 真实验收
 

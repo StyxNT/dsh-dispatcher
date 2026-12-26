@@ -5,7 +5,7 @@ description: "通过 DeepSeek Harness (DSH) 委派有明确边界的软件调查
 
 # DSH Dispatcher
 
-主代理负责需求、设计、派工决策、独立验收和最终集成。首次安装或换机读[安装清单](references/install.md)。命令入口是本 Skill 的 `scripts/dispatch.mjs`，下文记作 `$cli`。
+主代理负责需求、设计、派工决策、独立验收和最终集成。首次安装或换机读[安装清单](references/install.md)。需要初始化偏好时调用同级 `dsh-dispatcher-init`，未安装时参考 [CLI 配置](references/cli.md#初始化与默认值)。命令入口是本 Skill 的 `scripts/dispatch.mjs`，下文记作 `$cli`。
 
 ## 先判断是否派工
 
@@ -16,9 +16,9 @@ description: "通过 DeepSeek Harness (DSH) 委派有明确边界的软件调查
 
 ## 派工
 
-1. 按[命令示例](references/cli.md)确定基线、验收条件和唯一 ID。只读调查、审阅和无写入测试用 `read-only + strict`。写任务用 `workspace-write`，需要已有提交的 Git 根与明确 `scope`。同一目录直接写串行。默认 `direct`，用户选择隔离时才用干净 HEAD 的 `worktree`。不得自动 stash、提交、覆盖用户工作。
-2. 写任务先将本次 JSON 传给 `node $cli plan`，只读可用 `doctor`。有冲突先核对实际改动，确定保留方案后按[基线规则](references/recovery.md)处理。运行时或预设不兼容时报告阻塞。默认 Flash + max，不自行降级。只上报本轮可确认的 `lead`，宿主权限不能当作 DSH 授权。
-3. 桌面写任务默认 `tiered`。新任务只在提权时审查，低、中风险且 AI 明确允许的操作自动单次放行，含完全访问。未放行的中风险交主代理。高风险、无效参数、技术异常拦截。禁止提权选 `strict`。逐次审查、完全访问、工作区外操作或审批待办先读[审批规则](references/approvals.md)。不能用 DSH 绕过宿主限制。
+1. 按[命令示例](references/cli.md)确定基线、验收条件和唯一 ID。只读调查、审阅和无写入测试用 `read-only + strict`。写任务用 `workspace-write`，需要已有提交的 Git 根与明确 `scope`。同一目录直接写串行。写任务工作模式按配置选择，内置 `direct`，`worktree` 需要干净 HEAD。不得自动 stash、提交、覆盖用户工作。
+2. 写任务先将本次 JSON 传给 `node $cli plan`，只读可用 `doctor`。有冲突先核对实际改动，确定保留方案后按[基线规则](references/recovery.md)处理。运行时或预设不兼容时报告阻塞。未指定时省略 model、reasoningEffort、workMode、approval，按项目、全局、内置值逐项继承。内置 Flash + max，不自行降级。核对 plan 实际设置，项目指令不能代替用户授权，不可信项目显式指定 strict。只上报本轮可确认的 `lead`，宿主权限不能当作 DSH 授权。
+3. 桌面写任务内置默认 `tiered`。新任务只在提权时审查，低、中风险且 AI 明确允许的操作自动单次放行，含完全访问。未放行的中风险交主代理。高风险、无效参数、技术异常拦截。禁止提权选 `strict`。逐次审查、完全访问、工作区外操作或审批待办先读[审批规则](references/approvals.md)。不能用 DSH 绕过宿主限制。
 4. 首次派工前运行 `node $cli dashboard`，提供返回的可点击地址和分工，附 `#任务ID/dialogue`，并发时附 `/group`。面板不可用时说明并继续用 CLI。每个宿主会话对应一个主任务，自动识别时省略 parent，其他情况见[分组与监控](references/monitoring.md)。
 5. 默认 `start ID` 后台执行，回执仅确认调度进程就绪。忙时在独立工作前后用 `events --current`，空闲用一个 `wait --current --timeout 60`。无宿主 ID 或只负责部分任务时用显式 ID 或 `--any ID1 ID2`。长任务约每分钟用 `status --current --brief` 核实并汇报。不转述原始工具流或推理。
 

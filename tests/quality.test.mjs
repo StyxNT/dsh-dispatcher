@@ -57,11 +57,14 @@ test('evidence audits distinguish missing information and never execute worker i
   assert.equal(audit({answer:'free text'}).structured,false);
   assert.deepEqual(audit({answer:'not JSON',truncated:true}).flags,['truncated','unstructured']);
 });
-test('v3 display and compatibility preserve v2 and reject unknown desktop versions',()=>{
+test('v3 display and compatibility preserve v2 and enforce minimum desktop version',()=>{
   assert.equal(approvalNativePolicy('tiered',3),'ask');
   assert.match(approvalReviewTitle('tiered',3),/含完全访问/);
   assert.match(approvalReviewTitle('tiered',2),/完全访问及未放行/);
   assert.equal(compatible('0.3.0-rc.5'),true);
   assert.equal(compatible('0.3.0-rc.4'),true);
-  assert.equal(compatible('0.3.0-rc.6'),false);
+  for(const v of ['0.3.0-rc.6','0.3.0-rc.10','0.3.0-rc.4+build','0.3.0','v0.4.0-alpha','1.0.0'])
+    assert.equal(compatible(v),true,v);
+  for(const v of ['0.3.0-rc.3','0.3.0-rc','0.3.0-beta.10','0.2.99','0.3.0-rc.04','0.03.0','1.0','1.0.0-','1.0.0+','unknown',null])
+    assert.equal(compatible(v),false,v);
 });

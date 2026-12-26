@@ -14,7 +14,7 @@ function setup(t){
   const home=mkdtempSync(join(tmpdir(),'background-test-'));
   const workspace=join(home,'示例');
   mkdirSync(workspace);
-  const env={...process.env,DISPATCHER_HOME:home,DSH_DESKTOP_EXE:'',
+  const env={...process.env,DISPATCHER_HOME:home,CODEX_HOME:join(home,"codex"),DSH_DESKTOP_EXE:'',
     DSH_CLI:fileURLToPath(new URL('worker.mjs',import.meta.url))};
   const jobs=new Set();
   const live=id=>existsSync(join(home,'tasks',id,'running.lock'));

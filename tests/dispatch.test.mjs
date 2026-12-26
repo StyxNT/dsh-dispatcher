@@ -20,7 +20,7 @@ function fixture(t) {
   git('-C',workspace,'add','a.txt');
   git('-C',workspace,'-c','user.name=Fixture','-c','user.email=example@example.invalid','commit','-qm','fixture');
   const env = {...process.env, DSH_CLI:script('worker.mjs'), DSH_DESKTOP_EXE:'',
-    DISPATCHER_HOME:join(base,'state'), GH_TOKEN:'fixture_value',
+    CODEX_HOME:join(base,'codex'),DISPATCHER_HOME:join(base,'state'), GH_TOKEN:'fixture_value',
     PGPASSWORD:'fixture',DATABASE_URL:'fixture',HF_TOKEN:'fixture',OTHER_PRIVATE_VALUE:'fixture'};
   delete env.CODEX_THREAD_ID;
   delete env.DISPATCHER_THREAD_ID;
@@ -36,6 +36,87 @@ function fixture(t) {
   }
   return {call,task,workspace,env,review};
 }
+test('configure previews and merges both levels, preserves existing Auto, BOM and CRLF',t=>{
+  const {workspace,env,call,task,review}=fixture(t);
+  const configure=(obj,apply=false,ok=true)=>{
+    const r=spawnSync(process.execPath,[cli,'configure',...(apply?['--apply']:[])],
+      {cwd:workspace,env,input:JSON.stringify(obj),encoding:'utf8'});
+    assert.equal(r.status,ok?0:1,r.stdout+r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  const file=join(workspace,'AGENT.md');
+  const prior='\uFEFF# 我的项目\r\n## 开发任务委派\r\n原有约定\r\n';
+  writeFileSync(file,prior);
+  const options={global:{model:'deepseek-v4-pro',reasoningEffort:'high',workMode:'worktree',approval:'tiered'},
+    project:{workMode:'direct',approval:'strict'}};
+  const preview=configure(options);
+  assert.equal(preview.project.changed,true);
+  assert.match(preview.project.preview,/"approval":"strict"/);
+  assert.doesNotMatch(preview.project.preview,/原有约定/);
+  assert.equal(existsSync(preview.global.file),false);
+  assert.equal(readFileSync(file,'utf8'),prior);
+  configure({global:options.global,project:{model:'a\n- insert:'}},true,false);
+  assert.equal(existsSync(preview.global.file),false);
+  configure(options,true);
+  const managed=readFileSync(file,'utf8');
+  assert.ok(managed.startsWith(prior));
+  assert.equal(managed.split('## 开发任务委派').length,2);
+  assert.doesNotMatch(managed,/(?<!\r)\n/);
+  assert.match(readFileSync(preview.global.file,'utf8'),/## 开发任务委派/);
+  assert.equal(configure(options,true).project.changed,false);
+  const write={role:'implement',scope:['a.txt']};
+  const p=call('plan',null,task('edit:',write));
+  assert.equal(p.model,'deepseek-v4-pro');
+  assert.equal(p.reasoningEffort,'high');
+  assert.equal(p.approval,'strict');
+  assert.equal(p.workMode,'direct');
+  const r=call('run','custom',task('edit: model-check',write));
+  assert.equal(r.preset,'v4-pro-high');
+  configure({project:{approval:null,model:'deepseek-flash',reasoningEffort:'max'}},true);
+  assert.equal(call('plan',null,task('edit:',write)).approval,'tiered');
+  assert.equal(call('plan',null,task('read')).approval,'strict');
+  review('custom');
+  assert.equal(call('resume','custom','edit: model-check').preset,r.preset);
+  const override=call('run','override',task('model-check',{approval:'tiered',model:'deepseek-v4-pro',reasoningEffort:'high'}));
+  assert.equal(override.approval,'tiered');
+  writeFileSync(file,managed+managed);
+  configure(options,true,false);
+  assert.equal(readFileSync(file,'utf8'),managed+managed);
+  call('plan',null,task('read'),false);
+});
+
+test('project-only setup creates plural instructions, preserves other content and rejects damaged settings',t=>{
+  const {workspace,env,call,task}=fixture(t);
+  const setup=options=>execFileSync(process.execPath,[cli,'configure','--apply'],{env,cwd:workspace,
+    input:JSON.stringify({project:options})});
+  setup({approval:'supervised',reasoningEffort:'high'});
+  const file=join(workspace,'AGENTS.md');
+  assert.equal(existsSync(join(env.CODEX_HOME,'AGENTS.md')),false);
+  writeFileSync(file,readFileSync(file,'utf8')+'\n## Local notes\nkeep\n');
+  setup({model:'deepseek-v4-pro'});
+  const text=readFileSync(file,'utf8');
+  assert.ok(text.endsWith('## Local notes\nkeep\n'));
+  const spec=task('edit:',{role:'implement',scope:['a.txt']});
+  const p=call('plan',null,spec);
+  assert.equal(p.approval,'supervised');
+  assert.equal(p.reasoningEffort,'high');
+  assert.equal(p.model,'deepseek-v4-pro');
+  assert.equal(call('plan',null,task('read',{reasoningEffort:'invalid value'}),false).errorCode,'INVALID_REQUEST');
+  writeFileSync(file,text.replace('supervised','invalid'));
+  assert.match(call('plan',null,spec,false).error,/Invalid dispatcher settings/);
+});
+
+test('global worktree defaults affect only new writable tasks',t=>{
+  const {workspace,env,call,task}=fixture(t);
+  execFileSync(process.execPath,[cli,'configure','--apply'],{env,cwd:workspace,
+    input:JSON.stringify({global:{workMode:'worktree',approval:'strict'}})});
+  assert.equal(existsSync(join(workspace,'AGENTS.md')),false);
+  assert.equal(call('plan',null,task('read')).workMode,'direct');
+  const r=call('run','isolated-default',task('edit:',{role:'implement',scope:['a.txt']}));
+  assert.equal(r.workMode,'worktree');
+  assert.equal(readFileSync(join(workspace,'a.txt'),'utf8'),'original');
+});
+
 test('doctor, read-only, metadata, redaction and duplicate ids', t=>{
   const {call,task} = fixture(t);
   assert.equal(call('doctor').headless,true);

@@ -11,6 +11,7 @@ import {summarize} from './metrics.mjs';
 import {protectedPath as sensitive} from './baseline.mjs';
 import {current} from './lifecycle.mjs';
 import {validWarning} from './budget.mjs';
+import {modelOptions} from './settings.mjs';
 import {clean, home} from './dsh.mjs';
 import {parentView} from './parent.mjs';
 import {publicActivity} from './activity.mjs';
@@ -20,7 +21,7 @@ import {leadSnapshot, approvalHistory, sanitizeApprovals, waitingStages} from '.
 const exec = promisify(execFile);
 const port = Number(process.env.DISPATCHER_PORT || 47831);
 const root = join(home,'tasks');
-const assets = new Map(['panel.js','overview.mjs','style.css','filter.mjs','approvals.mjs','font.css','inbox.woff2','splitter.mjs']
+const assets = new Map(['panel.js','overview.mjs','style.css','filter.mjs','approvals.mjs','report.mjs','font.css','inbox.woff2','splitter.mjs']
   .map(name=>['/'+name,name]));
 const types={js:'text/javascript',mjs:'text/javascript',html:'text/html',css:'text/css',woff2:'font/woff2'};
 const valid = id => /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id);
@@ -63,7 +64,7 @@ function state(id, round) {
 const FLASH_WINDOW=1_048_576;
 function usageView(job) {
   let usage=job.usage;
-  let window=job.preset==='flash-max'?FLASH_WINDOW:null;
+  let window=(job.model?job.model==='deepseek-flash':job.preset==='flash-max')?FLASH_WINDOW:null;
   // Older rounds may have a separately verified numeric record.
   if (!usage && job.status==='reported' && Number.isSafeInteger(job.attempt)) {
     try {
@@ -97,7 +98,9 @@ function view(j, detail=false) {
     const lead=leadSnapshot(j.lead);
     if(lead)row.lead=lead;
     if (['read-only','workspace-write'].includes(j.permission)) row.permission=j.permission;
-    if (j.preset === 'flash-max') row.preset=j.preset;
+    if(j.model&&j.reasoningEffort){
+      try{Object.assign(row,modelOptions(j));}catch{/* Ignore invalid historical metadata. */}
+    }else if(j.preset==='flash-max')row.preset=j.preset;
     row.usage=usageView(j);
     row.activityVersion=j.activityVersion || 0;
     if (j.activityError) row.activityError=true;

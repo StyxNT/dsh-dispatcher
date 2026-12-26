@@ -1,4 +1,4 @@
-// Loaded only by the pinned desktop Headless process. No task gets the Auto
+// Loaded only by a compatible desktop Headless process. No task gets the Auto
 // permission preset. Use the shipped reviewer as a separate, advisory gate.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';

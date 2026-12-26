@@ -6,7 +6,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { createApprovals, usesNative } from './approvals.mjs';
 import { sanitizeEntry } from './dialogue.mjs';
-import {compatible,currentVersion,desktopVersions} from './compat.mjs';
+import {compatible,minimumReviewVersion} from './compat.mjs';
+import {modelOptions} from './settings.mjs';
 import {monitor} from './budget.mjs';
 import { createTracker } from './events.mjs';
 
@@ -59,7 +60,7 @@ export function doctor(rt) {
   }
   return { source: rt.source, version, headless: true,
     defaultApproval: defaultApproval(rt),
-    pinnedReviewVersion: currentVersion,supportedReviewVersions:desktopVersions,
+    minimumReviewVersion,
     reviewCompatible:rt.source==='desktop'&&compatible(version) };
 }
 
@@ -82,12 +83,23 @@ export async function execute(rt, job, prompt, publish, cancelled, activity) {
      job.permission!==(job.base?'workspace-write':'read-only'))throw Error('Invalid dispatcher permissions');
   const dir = join(home,'tasks',job.id);
   const flags = [...headless];
-  if (review) {
-    if (!['desktop','node'].includes(rt.source)) throw Error('Review requires a compatible desktop runtime');
-    const patch = join(dir,'review-'+job.attempt+'.yml');
-    const plugin = new URL(native?'./native-plugin.mjs':'./review-plugin.mjs',import.meta.url).href;
-    writeFileSync(patch,readFileSync(flags[2],'utf8')+'\n- insert:\n    - id: dispatcher-review\n      name: '+JSON.stringify(plugin)+'\n',{flag:'wx',mode:0o600});
-    flags[2] = patch;
+  const {model,reasoningEffort}=modelOptions(job);
+  const custom=model!=='deepseek-flash'||reasoningEffort!=='max';
+  if (review||custom) {
+    let yaml=readFileSync(flags[2],'utf8');
+    if(custom){
+      yaml=yaml.replace(/^(    model: ).+$/m,(_,prefix)=>prefix+JSON.stringify(model))
+        .replace(/^(    reasoningEffort: ).+$/m,(_,prefix)=>prefix+JSON.stringify(reasoningEffort));
+      if(!yaml.includes('model: '+JSON.stringify(model))||!yaml.includes('reasoningEffort: '+JSON.stringify(reasoningEffort)))
+        throw Error('Invalid dispatcher model template');
+    }
+    if(review){
+      if (!['desktop','node'].includes(rt.source)) throw Error('Review requires a compatible desktop runtime');
+      const plugin = new URL(native?'./native-plugin.mjs':'./review-plugin.mjs',import.meta.url).href;
+      yaml+='\n- insert:\n    - id: dispatcher-review\n      name: '+JSON.stringify(plugin)+'\n';
+    }
+    flags[2]=join(dir,(review?'review-':'model-')+job.attempt+'.yml');
+    writeFileSync(flags[2],yaml,{flag:'wx',mode:0o600});
   }
   const args = [...rt.args, ...flags, '--json', '--permission-mode', job.permission,
     '--approval-policy', native?'ask':'never'];
@@ -122,7 +134,7 @@ export async function execute(rt, job, prompt, publish, cancelled, activity) {
   process.on('SIGTERM', interrupt);
   let ready = !review, startup;
   function failReview() {
-    fault = 'Approval channel failed. Check the pinned desktop version and plugin.';
+    fault = 'Approval channel failed. Check desktop compatibility and plugin.';
     abort('failed');
   }
   const broker = review && createApprovals({

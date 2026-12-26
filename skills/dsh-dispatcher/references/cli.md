@@ -2,6 +2,26 @@
 
 需要 Node.js 22+、Git 和支持 Headless JSON、会话恢复、权限选项的 DSH。Windows 用 PowerShell 7。把 `$skill` 指向实际 Skill 根目录。命令保持在目标项目根目录执行。
 
+## 初始化与默认值
+
+可调用 `$dsh-dispatcher-init` 引导设置，也可在项目根用主 Skill 的 CLI。下面以 PowerShell 为例。
+
+```powershell
+$cli = Join-Path $HOME '.agents/skills/dsh-dispatcher/scripts/dispatch.mjs'
+'{}' | node $cli configure  # 查看已有设置和文件位置
+$json = @{global=@{model='deepseek-flash';reasoningEffort='max';workMode='direct';approval='tiered'}
+          project=@{approval='strict'}} | ConvertTo-Json
+$json | node $cli configure          # 预览
+$json | node $cli configure --apply  # 写入选定范围
+```
+
+- 全局在 `CODEX_HOME`（默认 `~/.codex`），项目为 configure 的当前目录，派工按 `workspace` 读取，不使用展示用的 projectRoot。优先 AGENTS.md，仅有 AGENT.md 时沿用，宿主是否加载单数文件需自行确认。
+- 仅传 global 或 project 可单独配置。各层只更新传入字段，null 删除该层字段以恢复继承，空对象只安装模板或刷新已有区块。只替换 dsh-dispatcher 标记内的内容，已有同名开发任务委派章节保留。标记重复或内容损坏时先修复。两个文件分别写入，失败后重新查看状态。
+- 新任务的 model、reasoningEffort、workMode、approval 分别按单次 JSON、项目、全局、内置默认值取值。只读默认 direct 和 strict。续派不重新读取配置。项目设置可能随仓库共享，预检时核对来源和审批范围，不可信项目显式指定 strict。项目指令文件未提交时 worktree 会因工作区不干净而阻止启动。
+- 模型和思考强度使用账号实际支持的 ID，配置仅检查格式，不验证账号权限。不要填写凭证。doctor 返回运行时内置默认值与最低审批版本，plan 显示本次任务的设置。新会话加载 Auto 提示词。
+
+## 派工示例
+
 ```powershell
 $skill = Join-Path $HOME '.agents/skills/dsh-dispatcher' # 示例路径，按实际 Skill 目录替换
 $cli = Join-Path $skill 'scripts/dispatch.mjs'
@@ -44,7 +64,7 @@ node $cli cancel $id
 
 - ID 用字母或数字开头，允许连字符和下划线，最长 64 字符，不重复使用。任务和反馈从标准输入读取。超时为 1–7200 秒，默认 1200。
 - `workspace-write` 必须指定已有提交的 Git 根目录和非空 `scope`。使用仓库相对路径、正斜杠，不写尾斜杠或通配符。`scope` 用于提示与事后 Git 检查，忽略文件、平台临时目录与外部效果需另外核实。
-- `workMode` 默认 `direct`，直接在原目录工作，允许存在未提交改动。先核对已有改动，避免并行编辑。同一状态目录对同一仓库只允许一个直接写任务。其他编辑器、提权写入和使用不同状态目录的进程不受此锁保护。失败和取消均不回滚。
+- `workMode` 内置默认值为 `direct`，直接在原目录工作，允许存在未提交改动。先核对已有改动，避免并行编辑。同一状态目录对同一仓库只允许一个直接写任务。其他编辑器、提权写入和使用不同状态目录的进程不受此锁保护。失败和取消均不回滚。
 - 需要隔离时为写任务传 `"workMode":"worktree"`，从干净仓库的 HEAD 创建独立 detached worktree。只读任务在原目录执行。续派沿用原模式和目录。
 - `cancel` 发送取消请求，等状态结束再操作。强制关闭终端可能留下锁，确认没有仍在工作的进程后再人工恢复，禁止盲删。
 - 只有退出码 0、会话匹配且收到完成事件和非空报告时返回 `reported`。超出文件范围或改动 Git 基线将失败。`failed`、`timeout`、`cancelled` 都不是验收通过。确认会话可恢复、工作区未移动且无越界变更后，可在相同权限内重试。
@@ -95,7 +115,7 @@ $batch.events
 | `graded` | `ask` | 每次受支持的实际调用，含提权 | 低、中风险允许时自动放行。未放行的中风险和低、中风险的完全访问申请交主代理 |
 | `supervised` | `ask` | 每次受支持的实际调用，含提权 | 逐次复核可审的低、中风险调用 |
 
-四种模式均保留受限沙箱。`tiered`、`graded` 和 `supervised` 均直接拒绝高风险，不进入 `pending`，也不能通过 `decide` 覆盖。审查失败和无效请求均拦截。主代理可将无法决定的申请转交用户。普通沙箱拒绝不会自动转成提权申请。独立 CLI 缺少桌面审批插件，显式指定不支持的模式会失败。适配器支持 Desktop 0.3.0-rc.4 与 rc.5，插件握手失败不发送任务。
+四种模式均保留受限沙箱。`tiered`、`graded` 和 `supervised` 均直接拒绝高风险，不进入 `pending`，也不能通过 `decide` 覆盖。审查失败和无效请求均拦截。主代理可将无法决定的申请转交用户。普通沙箱拒绝不会自动转成提权申请。独立 CLI 缺少桌面审批插件，显式指定不支持的模式会失败。适配器按语义版本接受 Desktop ≥ 0.3.0-rc.4，插件握手失败不发送任务。
 
 新 tiered 任务由调度器写入 `approvalVersion: 3`。其他模式仍写入版本 2。第 2 版 tiered 的完全访问仍需主代理复核，无需传入此字段。续派保留原版本、模式、权限和审批时限。需要切换策略时新建任务。
 
@@ -166,9 +186,9 @@ git -C $j.cwd diff $j.base --
 
 Headless 子进程仅继承操作系统目录、用户目录、命令搜索路径、区域设置等基础环境变量。数据库连接、第三方令牌、代理地址及任意项目变量不会自动传入。依赖特定环境的验证由主代理在授权环境复跑。这个限制不隔离文件读取、网络或 DSH 自身配置。
 
-- 调度器在 `start`、`run`、`resume` 和 `doctor` 的 Headless 检查中使用 `--patch` 加载 `scripts/flash-max.yml`，指定 `deepseek-account`、`deepseek-flash` 和 `reasoningEffort: max`。需要支持此配置的 DSH 及对应模型权限。面板显示派工预设，不代表服务端计费证明。此配置不修改桌面或其他 Headless 会话的默认值。
+- 调度器在 `start`、`run`、`resume` 和 `doctor` 的 Headless 检查中使用 `--patch` 加载 `scripts/flash-max.yml`，指定 `deepseek-account`、`deepseek-flash` 和 `reasoningEffort: max`。自定义模型和思考强度时按轮次生成任务专用补丁，不改变共享预设。需要支持此配置的 DSH 及对应模型权限。面板显示派工预设，不代表服务端计费证明。此配置不修改桌面或其他 Headless 会话的默认值。
 
-- Windows 桌面版在状态根下的 `desktop.json` 保存 `{"exe":"<桌面版主程序绝对路径>"}`，或显式设置 `DSH_DESKTOP_EXE`。使用桌面安装包内置 CLI，不调用命令行批处理。支持 0.3.0-rc.4 和 0.3.0-rc.5，升级后重跑 `doctor`。
+- Windows 桌面版在状态根下的 `desktop.json` 保存 `{"exe":"<桌面版主程序绝对路径>"}`，或显式设置 `DSH_DESKTOP_EXE`。使用桌面安装包内置 CLI，不调用命令行批处理。已验证 0.3.0-rc.4 和 0.3.0-rc.5，后续版本默认兼容，升级后重跑 `doctor`。
 - 独立 CLI 可指定 `DSH_CLI` 为可执行文件或 JS 入口绝对路径，JS 入口需匹配其 Node 要求。未指定桌面端时，非 Windows 系统可直接解析 PATH 中的 `dsh`。
 - `doctor` 仅检查版本和参数。出现 `MISSING_CREDENTIAL` 时，检查 Headless 所选模型和账号插件。桌面版登录不保证 Headless 自动启用账号。只使用明确授权的本地凭证配置，不读取或打印密钥，不把令牌写入参数或任务正文。
 - 若沙箱阻止 DSH 初始化或调用服务，在当前环境允许的范围内申请对应授权。不要改用全权限执行。对写沙箱无法运行的编译工具，由主代理在获准的环境复验。

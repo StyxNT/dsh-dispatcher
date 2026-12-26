@@ -24,6 +24,7 @@ test('dashboard presents safe status, history, diff and guarded cancellation',as
   assert.match((await fetch(url+'/splitter.mjs')).headers.get('content-type'),/javascript/);
   assert.match((await fetch(url+'/filter.mjs')).headers.get('content-type'),/javascript/);
   assert.match((await fetch(url+'/approvals.mjs')).headers.get('content-type'),/javascript/);
+  assert.match((await fetch(url+'/report.mjs')).headers.get('content-type'),/javascript/);
   assert.equal((await fetch(url+'/inbox.woff2')).headers.get('content-type'),'font/woff2');
   assert.equal((await fetch(url+'/api/tasks')).status,403);
   assert.equal((await fetch(url+'/api/tasks',{headers:{...headers,origin:'https://example.invalid'}})).status,403);
@@ -216,6 +217,12 @@ test('dashboard presents safe status, history, diff and guarded cancellation',as
   const liveUsage=(await dialogue('/api/tasks/dialogue-task')).usage;
   assert.equal(liveUsage.context,320);
   assert.equal(liveUsage.output,null);
+  writeFileSync(statePath,JSON.stringify({...updated,model:'deepseek-v4-pro',reasoningEffort:'high',usage:sample}));
+  const custom=await dialogue('/api/tasks/dialogue-task');
+  assert.equal(custom.model,'deepseek-v4-pro');
+  assert.equal(custom.reasoningEffort,'high');
+  assert.equal(custom.usage.window,null);
+  writeFileSync(statePath,JSON.stringify({...updated,usage:{...sample,context:320,output:'PRIVATE'}}));
   assert.equal(liveUsage.extra,undefined);
   const updatedDialogue=await dialogue('/api/tasks/dialogue-task/dialogue');
   assert.equal(updatedDialogue.activity.blocks.length,1);
