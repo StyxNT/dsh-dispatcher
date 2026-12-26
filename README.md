@@ -16,7 +16,7 @@ node skills/dsh-dispatcher/scripts/dispatch.mjs dashboard
 
 ### 初始化偏好
 
-新会话中调用 [`$dsh-dispatcher-init`](skills/dsh-dispatcher-init/SKILL.md)，例如「全局使用 Flash、max、direct、tiered，这个项目改用 worktree 和 strict」。也可以只设置其中一层。初始化会预览并将 [Auto 委派规则](skills/dsh-dispatcher/references/auto.md) 和设置写入选定的 AGENTS.md，保留原有内容。已安装主 Skill 的用户可单独补装初始化 Skill。
+新会话中调用 [`$dsh-dispatcher-init`](skills/dsh-dispatcher-init/SKILL.md)，例如「全局使用 Flash、max、direct、tiered，这个项目改用 worktree 和 strict」。也可以只设置其中一层。首次配置时，模型、思考强度、工作模式和审批模式各有一道独立选择题，每题提供推荐项。初始化会预览并将 [Auto 委派规则](skills/dsh-dispatcher/references/auto.md) 和设置写入选定的 AGENTS.md，保留原有内容。已安装主 Skill 的用户可单独补装初始化 Skill。
 
 [四项默认值](skills/dsh-dispatcher/references/cli.md#初始化与默认值) 按字段依次采用单次任务、项目、全局、内置值。新任务内置模型为 DeepSeek Flash，思考强度为 `max`。续派保留首轮设置。预设仅在调度器启动的 Headless 进程中生效，需已授权的 `deepseek-account` 账号插件。
 
@@ -27,6 +27,8 @@ node skills/dsh-dispatcher/scripts/dispatch.mjs dashboard
 ## 日常协作
 
 Auto 下主代理直接完成简单查询和局部小改，跨模块调查、实现和测试交给 DSH。写任务用 `plan` 预检，范围内已有改动需[检查基线](skills/dsh-dispatcher/references/recovery.md)。用 `status --current --brief` 看当前会话待办。每轮报告需要按轮次验收，例如 `review ID accept --attempt 1`。通过后继续新行为，返工先记录 revise。可选 `budget`、`dependsOn`、`requiredChecks` 见 [CLI 手册](skills/dsh-dispatcher/references/cli.md)。
+
+失败任务可请主代理按轮次[人工复核](skills/dsh-dispatcher/references/recovery.md#失败任务人工复核)。核实交付后，面板显示「已复核通过」，原始失败码、审计提示和复核证据仍可查看。复核不会放宽续派、依赖或清理条件。
 
 面板总览按宿主会话汇总跨轮耗时、验收、缓存和角色用量。支持归档筛选、受控清理和仅留元数据，详见[监控与留存](skills/dsh-dispatcher/references/monitoring.md)。升级后需重启本机面板并刷新浏览器。
 

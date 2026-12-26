@@ -6,10 +6,13 @@ description: 首次安装 DSH Dispatcher 后初始化 Auto 委派规则，或修
 # 初始化 DSH Dispatcher
 
 1. 在当前项目根目录执行。找到同级 `dsh-dispatcher/scripts/dispatch.mjs`，下文记作 `$cli`。缺失时先说明需同时安装主 Skill。运行 `node $cli doctor` 检查运行时，用 `'{}' | node $cli configure` 查看全局和项目路径、已有设置。不要读取或输出账号凭证。环境不完整时可保存偏好，要说明运行时未验证。
-2. 沿用用户已经明确的选择，一次问清缺少的范围和偏好。可选仅项目、仅全局、两者。两者分别设置，项目只填写需要覆盖的字段，未指定的沿用已有设置，明确恢复继承的字段传 null。给出建议组合并允许直接接受。
-   - 模型用当前 deepseek-account 账号可用的模型 ID，默认 `deepseek-flash`。思考强度用该模型支持的 ID，默认 `max`，例如支持时可用 `high`。doctor 不验证账号可用性。
-   - 写任务默认 `direct` 原目录就地修改，`worktree` 需要干净且有提交的 Git 仓库，分支变更需另行集成。
-   - Desktop 默认 `tiered`，AI 明确放行的低中风险提权可含单次完全访问。可选 `graded` 逐工具审查，`supervised` 主代理逐项核准，`strict` 禁止提权。独立 CLI 选 strict。只读仍默认 direct + strict。
+2. 范围未定时先问仅项目、仅全局或两者。两者都选时先定全局，再问项目覆盖。首次初始化用同一轮问卷展示以下四道独立单选题，禁止把多项打包成固定套餐。每题将推荐项置首并标明「推荐」，允许逐题改选或一次提交。宿主没有问卷时用四个编号问题。已明确的值不重复问，仅修改某项时保留其他项。
+   - **默认模型用哪个？** 推荐 DeepSeek Flash（`deepseek-flash`）。列出已知可用的其他模型，允许填写 deepseek-account 的模型 ID。doctor 不验证账号权限。
+   - **默认思考强度用哪档？** 推荐 `max`，可选 `high` 等模型支持的档位。允许填写强度 ID。若所选模型与档位不兼容，只追问冲突项，不擅自降级。
+   - **写任务在哪里执行？** 推荐 `direct` 在原目录修改，或选 `worktree` 隔离修改，后者需要干净且有提交的 Git 仓库，变更需另行集成。
+   - **写任务如何审批？** Desktop 推荐 `tiered`，AI 明确放行的低中风险提权可含单次完全访问。另列 `graded` 逐工具审查、`supervised` 主代理逐项核准、`strict` 禁止提权。独立 CLI 只支持 `strict`。只读任务默认 direct + strict。
+
+   重新配置时优先推荐保留当前有效值。项目每题提供「继承全局」并显示继承值，尚无项目覆盖时优先推荐继承。未改动的字段省略，明确取消已有覆盖时传 null。预选不代表用户已提交。
 3. 用选定范围构造 JSON，省略未选范围。仅安装 [Auto 模板](../dsh-dispatcher/references/auto.md) 可传对应空对象。以下仅为示例。
 
 ```powershell

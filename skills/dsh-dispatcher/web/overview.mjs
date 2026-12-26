@@ -27,6 +27,7 @@ export function setupOverview($,el,api,selected,roles,fmt){
     ['起止跨度 / 并行重叠',seconds(stats.elapsedMs)+' / '+seconds(stats.overlapMs)],
     ['已结束的人工审批等待',seconds(stats.approvalWaitMs)]
    ];
+   if(stats.failureAccepted)pairs.unshift(['其中失败后复核通过',fmt(stats.failureAccepted)+' 项 · 不计入首轮通过率']);
    const dl=el('dl');
    dl.append(...pairs.flatMap(([key,v])=>[el('dt','',key),el('dd','',v)]));
    const split=el('div','roleUsage');
@@ -49,11 +50,22 @@ export function reviewNotes(el,cards,j,d,time){
     invalid_findings:'审查依据不完整',files_mismatch:'报告文件与 Git 记录不一致',unstructured:'自由文本报告',missing_checks:'缺少验证命令',
     invalid_check:'缺少有效退出码',nonzero_check:'有非零退出码',missing_required_check:'指定验证未报告通过'};
  const flags=[...(j.warnings||[]),...(j.flags||[])].map(x=>Object.hasOwn(notes,x)?notes[x]:null).filter(Boolean);
- if(flags.length)cards.push(el('p','missing','请核对 · '+flags.join('、')));
+ const failed=j.status==='failed';
+ const resolved=failed&&j.review==='accept';
+ if(failed){
+   const cause=j.errorCode==='OUT_OF_SCOPE'?'发现任务范围外的文件变动（OUT_OF_SCOPE）':j.errorCode||'请查看本机任务结果';
+   const info=el('div','missing');
+   info.append(el('strong','',resolved?'原始执行失败':'执行失败'),el('div','',cause));
+   if(!resolved&&!j.archived&&!j.historical){
+     info.append(el('div','','可请主代理复核 '+j.id+' 第 '+j.attempt+' 轮，核实变更与测试后登记结论。'));
+   }
+   cards.push(info);
+ }
+ if(flags.length)cards.push(el('p','missing',(resolved?'原报告提示 · ':'请核对 · ')+flags.join('、')));
  for(const entry of d.reviews||[]){
    const row=el('div','decision '+(entry.verdict==='accept'?'done':''));
-   row.append(el('strong','',entry.verdict==='accept'?'验收通过':'要求返工'),el('time','',time(entry.at)));
-   if(entry.reason||entry.evidence)row.append(el('p','reviewNote',[entry.reason,entry.evidence].filter(Boolean).join(' · ')));
+   row.append(el('strong','',entry.verdict==='accept'?(failed?'已复核通过':'验收通过'):'要求返工'),el('time','',time(entry.at)));
+   if(entry.reason||entry.evidence)row.append(el('p','reviewNote',[entry.reason&&'原因：'+entry.reason,entry.evidence&&'证据：'+entry.evidence].filter(Boolean).join('\n')));
    cards.push(row);
  }
 }

@@ -47,7 +47,7 @@ export function summarize(rounds, now = Date.now()) {
   const clock = nonNegative(now);
 
   let tasks = 0;
-  let accepted = 0;
+  let accepted = 0, failureAccepted = 0;
   let running = 0;
   let revisions = 0;
   let firstAccepted = 0;
@@ -82,7 +82,7 @@ export function summarize(rounds, now = Date.now()) {
       output = addKnown(output, nonNegative(round.usage.output));
     }
 
-    if (round.review === 'revise') revisions++;
+    if (['reported','failed'].includes(round.status) && round.review === 'revise') revisions++;
 
     const intervalOfRound = interval(round, clock);
     if (intervalOfRound) intervals.push(intervalOfRound);
@@ -107,10 +107,15 @@ export function summarize(rounds, now = Date.now()) {
 
   tasks = latest.size;
   for (const { round } of latest.values()) {
-    if (round.review === 'accept') accepted++;
+    if (['reported','failed'].includes(round.status) && round.review === 'accept') {
+      accepted++;
+      if (round.status === 'failed') failureAccepted++;
+    }
     if (round.status === 'running') running++;
   }
   for (const round of first.values()) {
+    // A later manual resolution does not turn a failed run into a first-pass success.
+    if (round.status !== 'reported') continue;
     if (round.review === 'accept') firstAccepted++;
     if (round.review === 'accept' || round.review === 'revise') firstReviewed++;
   }
@@ -154,6 +159,7 @@ export function summarize(rounds, now = Date.now()) {
     tasks,
     rounds: list.length,
     accepted,
+    failureAccepted,
     running,
     revisions,
     firstAccepted,

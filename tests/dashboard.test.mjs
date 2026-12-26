@@ -64,6 +64,18 @@ test('dashboard presents safe status, history, diff and guarded cancellation',as
     writeFileSync(join(dir,'round-2.json'),JSON.stringify({...job,attempt:2,repo:base.toUpperCase()}));
   }
   const task='/api/tasks/example';
+  addTask('resolved',{status:'failed',attempt:1,errorCode:'OUT_OF_SCOPE',error:'PRIVATE',review:'accept',
+    reviewHistory:[{attempt:1,at:job.started,verdict:'accept',reason:'independent review',evidence:'verified'}]});
+  const resolved=await (await get('/api/tasks/resolved')).json();
+  assert.equal(resolved.status,'failed');
+  assert.equal(resolved.review,'accept');
+  assert.equal(resolved.errorCode,'OUT_OF_SCOPE');
+  assert.equal(resolved.error,undefined);
+  const report=await (await get('/api/tasks/resolved/dialogue')).json();
+  assert.equal(report.reviews[0].evidence,'verified');
+  const resolvedStats=await (await get('/api/tasks/resolved/summary')).json();
+  assert.equal(resolvedStats.failureAccepted,1);
+  assert.equal(resolvedStats.firstAccepted,0);
   for(const path of ['/api/tasks',task,task+'/1'])assert(!(await (await get(path)).text()).includes('PRIVATE'));
   assert.equal((await (await get(task+'/1')).json()).review,'revise');
   const tasks=await (await get('/api/tasks')).json();

@@ -25,7 +25,7 @@ const worker = typeof process.send==='function' && ['run','resume'].includes(op)
   extra.length===1 && extra[0]==='--worker';
 let acknowledged=false;
 const root = join(home, 'tasks');
-const help = 'configure [--apply] < settings.json | plan | status [ID|--current] [--brief] | pending --current | events/wait --current | archive/restore ID | cleanup ID [--worktree] [--apply] | doctor | dashboard [stop] | start ID < task.json | run ID [--background] < task.json | resume ID [--background] < feedback.txt | events (ID or --any IDs) [--cursor TOKEN] | wait (ID or --any IDs) [--cursor TOKEN] [--timeout SECONDS] | bind [IDs...] | group ID < parent.json | status [ID] | result ID | cancel ID | pending ID | decide ID UUID allow|deny|escalate|user-allow|user-deny | review ID accept|revise --attempt N [--evidence] [--correct]';
+const help = 'configure [--apply] < settings.json | plan | status [ID|--current] [--brief] | pending --current | events/wait --current | archive/restore ID | cleanup ID [--worktree] [--apply] | doctor | dashboard [stop] | start ID < task.json | run ID [--background] < task.json | resume ID [--background] < feedback.txt | events (ID or --any IDs) [--cursor TOKEN] | wait (ID or --any IDs) [--cursor TOKEN] [--timeout SECONDS] | bind [IDs...] | group ID < parent.json | status [ID] | result ID | cancel ID | pending ID | decide ID UUID allow|deny|escalate|user-allow|user-deny | review ID accept|revise --attempt N [--failed] [--evidence] [--correct]';
 const output = value => console.log(JSON.stringify(value, null, 2));
 function save(file, value) {
   const tmp = file + '.' + randomUUID();

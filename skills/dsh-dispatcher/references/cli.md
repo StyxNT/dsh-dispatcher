@@ -169,6 +169,7 @@ $batch.events
 - 调度器保存每轮脱敏请求副本 `tasks/<id>/request-N.json`。回复取自本轮任务报告。面板按需加载对话，每条最多展示 32000 个字符。不会加载主代理的完整对话、系统提示、内部推理或原始工具流。旧记录可能只有回复或工具摘要。
 - 过程正文单独保存在本机 `tasks/<id>/activity-N.json`，不进入 CLI 状态、结果或下一轮派工提示。每轮最多保留最近 160 段、合计 96000 字符，每段最多 8000 字符。脱敏可能遗漏业务信息。派工或续派前设置环境变量 `DISPATCHER_ACTIVITY=off` 可禁用本轮过程正文记录，工具摘要、任务正文、最终报告和 DSH 自身会话不受影响。
 - 可选的 `title` 是 1 到 70 字的展示名称。请勿在标题、派工和反馈中写入凭证或个人信息。对话、工具摘要与 Diff 的自动脱敏有局限，本机其他进程可访问端口，勿转发或共享屏幕中的敏感内容。
+- 仅对已结束的 `failed` 任务，按[人工复核流程](recovery.md#失败任务人工复核)使用 `review ID accept|revise --attempt N --failed --evidence`。原始状态和失败事件保留，按 `status=failed` 且 `review=accept` 识别复核通过。
 - 点击“停止任务”并确认后，等待状态结束。只请求停止当前轮次，不回滚文件。验收由主代理在 CLI 完成，使用 `node $cli review $id accept --attempt N` 或 `node $cli review $id revise --attempt N` 更新面板。N 必须是本次已核实的轮次。相同结论幂等，修改时加 `--correct --evidence` 并从 stdin 提交含 reason 的 JSON，保留原结论，续派会重置当前轮次的验收标记。
 
 ## 复验和整合

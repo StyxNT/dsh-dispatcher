@@ -4,7 +4,7 @@ import * as metricsModule from '../skills/dsh-dispatcher/scripts/metrics.mjs';
 
 const { summarize } = metricsModule;
 const KEYS = [
-  'tasks', 'rounds', 'accepted', 'running', 'revisions',
+  'tasks', 'rounds', 'accepted', 'failureAccepted', 'running', 'revisions',
   'firstAccepted', 'firstReviewed', 'tokens', 'tokenRounds',
   'reviewTokens', 'cacheRead', 'cacheInput', 'input', 'output',
   'elapsedMs', 'overlapMs', 'approvalWaitMs', 'byRole'
@@ -13,6 +13,7 @@ const EMPTY = {
   tasks: 0,
   rounds: 0,
   accepted: 0,
+  failureAccepted: 0,
   running: 0,
   revisions: 0,
   firstAccepted: 0,
@@ -111,6 +112,16 @@ test('sums known tokens and counts token rounds without treating missing as zero
   assert.equal(result.tokenRounds, 2);
   assert.equal(summarize([round({ tokens: null })]).tokens, null);
   assert.equal(summarize([round({ tokens: null })]).tokenRounds, 0);
+});
+
+test('manual resolution counts once for the latest task without inflating first-pass results',()=>{
+  const stats=summarize([round({id:'ok'}),round({id:'rechecked',status:'failed'}),
+    round({id:'retry',status:'failed'}),round({id:'retry',attempt:2,review:undefined,status:'running'}),
+    round({id:'cancelled',status:'cancelled'})]);
+  assert.equal(stats.accepted,2);
+  assert.equal(stats.failureAccepted,1);
+  assert.equal(stats.firstAccepted,1);
+  assert.equal(stats.firstReviewed,1);
 });
 
 test('aggregates review tokens and approval wait independently with null fallbacks', () => {

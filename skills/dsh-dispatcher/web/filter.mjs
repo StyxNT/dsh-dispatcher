@@ -6,13 +6,16 @@ const UNGROUPED_LABEL = '未分组';
 const collator = new Intl.Collator('zh-CN', {numeric: true});
 
 export function phase(j) {
+  if (j.status === 'failed' && j.review === 'accept') return 'rechecked';
   return j.status === 'reported'
     ? (j.review === 'accept' ? 'accepted' : j.review === 'revise' ? 'revise' : 'pending')
     : j.status;
 }
 
 export function group(j) {
-  return ['accepted', 'pending', 'running'].includes(phase(j)) ? phase(j) : 'issues';
+  const state = phase(j);
+  if (state === 'rechecked') return 'accepted';
+  return ['accepted', 'pending', 'running'].includes(state) ? state : 'issues';
 }
 
 function workspaceIdOf(j) {

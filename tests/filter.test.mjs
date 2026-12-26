@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {reviewNotes} from '../skills/dsh-dispatcher/web/overview.mjs';
 import {phase, group, parentOf, viewOf} from '../skills/dsh-dispatcher/web/filter.mjs';
 
 const job = (overrides = {}) => ({
@@ -29,6 +30,30 @@ test('phase and group follow panel.js status rules', () => {
     assert.equal(phase(job({status})), status);
     assert.equal(group(job({status})), 'issues');
   }
+});
+
+test('failed task acceptance has a distinct label in the accepted group',()=>{
+  const reviewed=job({status:'failed',review:'accept'});
+  assert.equal(phase(reviewed),'rechecked');
+  const rows=[reviewed,job({id:'open',status:'failed',review:'revise'})];
+  const result=viewOf(rows,{filter:'accepted'});
+  assert.deepEqual(result.rows,[reviewed]);
+  assert.equal(result.counts.accepted,1);
+  assert.equal(result.counts.issues,1);
+  for(const status of ['timeout','cancelled','interrupted'])assert.equal(group(job({status,review:'accept'})),'issues');
+});
+
+test('review notes preserve the original error and show evidence after independent acceptance',()=>{
+  const el=(tag,cls,text='')=>({text,append(...nodes){this.text+=nodes.map(n=>n.text).join(' ');}});
+  const j=job({status:'failed',attempt:1,errorCode:'OUT_OF_SCOPE',flags:['missing_checks']});
+  const open=[];
+  reviewNotes(el,open,j,{},String);
+  assert.match(open[0].text,/复核 job-1 第 1 轮/);
+  const done=[];
+  reviewNotes(el,done,{...j,review:'accept'},{reviews:[{verdict:'accept',reason:'independent',evidence:'checked'}]},String);
+  const text=done.map(n=>n.text).join(' ');
+  for(const term of ['OUT_OF_SCOPE','已复核通过','independent','checked','原报告提示'])assert.ok(text.includes(term));
+  assert.doesNotMatch(text,/可请主代理|请核对/);
 });
 
 test('workspaces group by id, label by project, sort in Chinese order and disambiguate names', () => {

@@ -528,6 +528,60 @@ test('attempt-bound review, idempotence, corrections, dependencies and current t
   run([...review,'2']);
   assert.equal(call('resume','alpha','read').roundKind,'rework');
 });
+test('failed review is explicit, evidence-bound, correctable and preserves the original execution',t=>{
+  const {call,task,env}=fixture(t);
+  env.DISPATCHER_THREAD_ID='review-failure';
+  const job=call('run','outside',task('edit: escape',{role:'implement',scope:['a.txt']}),false);
+  assert.equal(job.errorCode,'OUT_OF_SCOPE');
+  const evidence={reason:'independent check',evidence:'verified token=fixture_value'};
+  const review=(args,data,ok=false)=>{
+    const result=spawnSync(process.execPath,[cli,'review','outside',...args],{env,input:JSON.stringify(data),encoding:'utf8'});
+    assert.equal(result.status,ok?0:1,result.stdout);
+    return JSON.parse(result.stdout);
+  };
+  const args=['accept','--attempt','1','--failed','--evidence'];
+  review(['accept','--attempt','1','--evidence'],evidence);
+  review(['accept','--attempt','2','--failed','--evidence'],evidence);
+  review(args,{reason:'no proof'});
+  review(args,{evidence:'no reason'});
+  review(args.slice(0,-1),evidence);
+  assert.equal(call('result','outside').review,undefined);
+  call('archive','outside');
+  review(args,evidence);
+  call('restore','outside');
+  assert.equal(review(args,evidence,true).review,'accept');
+  review(args,evidence,true);
+  const record=call('result','outside');
+  for(const key of ['status','errorCode','error','outside','exitCode','audit','answer','finished'])
+    assert.deepEqual(record[key],job[key]);
+  assert.equal(record.reviewHistory.length,1);
+  assert.equal(record.reviewHistory[0].status,'failed');
+  assert.equal(record.reviewHistory[0].evidence,'verified token=[REDACTED]');
+  const saved=JSON.parse(readFileSync(join(env.DISPATCHER_HOME,'tasks','outside','round-1.json')));
+  assert.deepEqual(saved,record);
+  assert.deepEqual(call('status','--current'),[]);
+  assert.equal(call('resume','outside','again',false).errorCode,'WORKSPACE_CONFLICT');
+  assert.equal(call('run','next',task('read',{dependsOn:['outside']}),false).errorCode,'DEPENDENCY_PENDING');
+  const revise=['revise',...args.slice(1)];
+  review(revise,evidence);
+  review([...revise,'--correct'],evidence,true);
+  assert.equal(call('status','--current')[0].review,'revise');
+  assert.deepEqual(call('result','outside').reviewHistory.map(e=>e.verdict),['accept','revise']);
+});
+
+test('failed reviews require failed state and obey metadata retention',async()=>{
+  const {recordReview}=await import('../skills/dsh-dispatcher/scripts/lifecycle.mjs');
+  const args=['accept','--attempt','1','--failed','--evidence'];
+  const input=()=>JSON.stringify({reason:'explanation',evidence:'checks'});
+  for(const status of ['running','interrupted','reported','timeout','cancelled'])
+    assert.throws(()=>recordReview({attempt:1,status},args,input));
+  const j={status:'failed',attempt:1,retention:'metadata'};
+  assert.equal(recordReview(j,args,input),true);
+  assert.equal(j.reviewHistory[0].reason,undefined);
+  assert.equal(j.reviewHistory[0].evidence,undefined);
+  assert.equal(j.review,'accept');
+});
+
 test('metadata retention omits request, reply, activity and preview on disk',t=>{
   const {call,task,env}=fixture(t);
   const r=call('run','private',task('private fixture body',{retention:'metadata'}));

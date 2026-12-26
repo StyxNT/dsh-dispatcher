@@ -107,6 +107,7 @@ function view(j, detail=false) {
     row.events=(j.events||[]).slice(-160).map(({at,tool,detail,status,finished,output})=>
       ({at,tool:field(tool),detail:field(detail),status,finished,output:field(output)}));
     row.files=(j.files||[]).map(f=>sensitive.test(f)?'受保护文件':field(f));
+    if(status==='failed'&&typeof j.errorCode==='string'&&/^[A-Z][A-Z_]{0,63}$/.test(j.errorCode))row.errorCode=j.errorCode;
     row.exitCode=j.exitCode;
     row.reason=field(j.reason);
     if (Number.isSafeInteger(j.reviewTokens) && j.reviewTokens>=0) row.reviewTokens=j.reviewTokens;

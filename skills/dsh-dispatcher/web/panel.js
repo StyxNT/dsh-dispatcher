@@ -4,7 +4,7 @@ import {phase,group,viewOf,parentOf} from './filter.mjs';
 import {visibleApprovals,approvalSummary,approvalStatus,APPROVAL_ACTOR_LABELS,APPROVAL_STAGE_LABELS,approvalModeLabel,approvalModeTitle,isApprovalMode,isLegacyApproval,approvalBadges,leadLabel} from './approvals.mjs';
 import {parseReport,formatValue} from './report.mjs';
 const $=id=>document.getElementById(id);
-const labels={running:'运行中',pending:'待验收',accepted:'已通过',revise:'待返工',
+const labels={running:'运行中',pending:'待验收',accepted:'已通过',rechecked:'已复核通过',revise:'待返工',
   interrupted:'已中断',cancelled:'已停止',failed:'失败',timeout:'已超时'};
 const roles={investigate:'只读调查',review:'独立审查',implement:'代码实现',test:'测试开发'};
 const tools={read:'读取文件',edit:'编辑文件',write:'写入文件',glob:'查找文件',grep:'检索内容',pwsh:'执行命令',bash:'执行命令',apply_patch:'应用修改',ls:'列出目录',tool:'调用工具'};
@@ -43,7 +43,12 @@ function duration(j){
  return Math.floor(ms/60000)+' 分 '+Math.floor(ms/1000%60)+' 秒';
 }
 
-function badge(j){return el('span','badge '+group(j),j.cancelling?'停止中':labels[phase(j)]||'未知')}
+function badge(j){
+ const state=phase(j);
+ const label=el('span','badge '+group(j),j.cancelling?'停止中':labels[state]||'未知');
+ if(state==='rechecked')label.title='原始执行失败，主代理已复核通过';
+ return label;
+}
 function waitingLabel(stages){
  const safe=Array.isArray(stages)?['lead','user'].filter(stage=>stages.includes(stage)):[];
  return safe.length===2?'待主代理/用户':safe[0]==='lead'?'待主代理':safe[0]==='user'?'待用户':'';
@@ -233,9 +238,9 @@ function timeline(j){
  if(j.finished||j.status==='interrupted'){
    const ok=j.status==='reported';
    rows.push(item(j.finished||j.events.at(-1)?.finished||j.events.at(-1)?.at||j.started,ok?'DSH 已交付':labels[j.status],ok?
-     (j.files.length?'变更：'+j.files.join('、'):'未记录文件变更'):(j.reason||'请在本机查看任务结果'),ok?'done':'err',ok?'check':'warn',
+     (j.files.length?'变更：'+j.files.join('、'):'未记录文件变更'):(j.errorCode||j.reason||'请在本机查看任务结果'),ok?'done':'err',ok?'check':'warn',
      j.exitCode!=null?'退出码 '+j.exitCode:''));
-   if(j.reviewedAt)rows.push(item(j.reviewedAt,j.review==='accept'?'主代理验收通过':'主代理要求返工','',j.review==='accept'?'done':'live','review'));
+   if(j.reviewedAt)rows.push(item(j.reviewedAt,j.review==='accept'?(j.status==='failed'?'主代理复核通过':'主代理验收通过'):'主代理要求返工','',j.review==='accept'?'done':'live','review'));
  } else rows.push(item(j.events.at(-1)?.finished||j.events.at(-1)?.at||j.started,j.cancelling?'请求停止中':'等待后续事件','', 'live','clock'));
  return rows;
 }
@@ -650,7 +655,7 @@ function approvalCard(records,previous,tokens,mode,unavailable,approvalVersion){
  return box;
 }
 async function loadDialogue(path,j,v){
- const key=JSON.stringify([j.id,j.attempt,j.status,j.finished,j.review,j.reviewedAt,j.activityVersion,j.events,j.cancelling,j.approvals,j.approval,j.permission,j.approvalVersion,j.reviewTokens,j.historyVersion,j.warnings,j.flags]);
+ const key=JSON.stringify([j.id,j.attempt,j.status,j.archived,round,j.finished,j.review,j.reviewedAt,j.activityVersion,j.events,j.cancelling,j.approvals,j.approval,j.permission,j.approvalVersion,j.reviewTokens,j.historyVersion,j.warnings,j.flags]);
  if(lastDialogue===key)return;
  const area=$('body');
  try{
@@ -670,12 +675,12 @@ async function loadDialogue(path,j,v){
    const visible=visibleApprovals(d.approvalHistory||j.approvals,j);
    const approvals=approvalCard(visible,previous,j.reviewTokens,j.approval,d.historyUnavailable,j.approvalVersion);
    if(approvals)cards.push(approvals);
-   cards.push(messageCard('DSH',d.reply?'执行报告':waiting?'执行中':(labels[phase(j)]||'未返回'),j.finished,
+   cards.push(messageCard('DSH',d.reply?'执行报告':waiting?'执行中':(j.status==='failed'?'执行失败':labels[phase(j)]||'未返回'),j.finished,
      d.reply,d.replyTruncated,waiting?(j.cancelling?'正在停止任务…':'等待 DSH 返回下一步…'):'本轮没有收到最终回复。',true));
-   reviewNotes(el,cards,j,d,time);
+   reviewNotes(el,cards,{...j,historical:!!round},d,time);
    if(!d.reviews?.length && j.review && j.reviewedAt){
      const review=el('div','decision '+(j.review==='accept'?'done':''));
-     review.append(icon(j.review==='accept'?'accepted':'review'),el('strong','','主代理'+(j.review==='accept'?'验收通过':'要求返工')),el('time','',time(j.reviewedAt)));
+     review.append(icon(j.review==='accept'?'accepted':'review'),el('strong','','主代理'+(j.review==='accept'?(j.status==='failed'?'复核通过':'验收通过'):'要求返工')),el('time','',time(j.reviewedAt)));
      cards.push(review);
    }
    const top=area.scrollTop;

@@ -51,17 +51,23 @@ export function locked(dir,fn){
 export function recordReview(job,args,input){
   const [verdict,opt,n,...flags]=args;
   if(!['accept','revise'].includes(verdict)||opt!=='--attempt'||n!==String(job.attempt)||
-     !flags.every(f=>['--correct','--evidence'].includes(f))||new Set(flags).size!==flags.length)
-    throw Error('review ID accept|revise --attempt N [--evidence] [--correct] requires the current attempt');
-  if(job.status!=='reported'||job.archived)throw Error('Only an active reported task can be reviewed');
-  if(job.review===verdict)return false;
-  if(job.review&&!flags.includes('--correct'))throw Error('Already reviewed. Use --correct --evidence to append a correction.');
+     !Number.isSafeInteger(job.attempt)||job.attempt<1||
+     !flags.every(f=>['--correct','--evidence','--failed'].includes(f))||new Set(flags).size!==flags.length)
+    throw Error('review ID accept|revise --attempt N [--failed] [--evidence] [--correct] requires the current attempt');
+  const failed=flags.includes('--failed');
+  if(job.archived||job.status!==(failed?'failed':'reported'))
+    throw Error('Review requires an unarchived reported task, or --failed --evidence for a failed task');
+  if(!failed&&job.review===verdict)return false;
+  if(job.review&&job.review!==verdict&&!flags.includes('--correct'))throw Error('Already reviewed. Use --correct --evidence to append a correction.');
   const details=flags.includes('--evidence')?JSON.parse(input()):{};
   if(!details||typeof details!=='object'||Array.isArray(details)||Object.keys(details).some(k=>!['reason','evidence'].includes(k))||
      Object.values(details).some(v=>typeof v!=='string'||!v.trim()||v.length>2000)||
      (job.review&&!details.reason))throw Error('Expected reason and optional evidence. Correction needs a reason.');
+  if(failed&&(!details.reason||!details.evidence))throw Error('Failed task review requires both reason and evidence');
+  if(job.review===verdict)return false;
   const history=job.reviewHistory??(job.review?[{attempt:job.attempt,verdict:job.review,at:job.reviewedAt}]:[]);
   const entry={attempt:job.attempt,verdict,at:new Date().toISOString()};
+  if(failed)entry.status='failed';
   if(job.retention!=='metadata')for(const [key,v] of Object.entries(details))entry[key]=sanitizeText(v);
   history.push(entry);
   Object.assign(job,{reviewHistory:history,review:verdict,reviewedAt:entry.at});
