@@ -2,7 +2,7 @@
 
 首次安装、换机或检查环境时，先执行 [安装与验收清单](skills/dsh-dispatcher/references/install.md)。只有本文件时，从 [GitHub 仓库](https://github.com/StyxNT/dsh-dispatcher) 获取完整目录。
 
-DSH Dispatcher（`dsh-dispatcher`）是通用 Agent Skill，供任意具备读取 Skill 和执行 CLI 权限的主代理调用。主代理负责设计、拆解和独立验收，通过 DeepSeek Harness Headless 委派调查、实现和返工。写任务默认直接修改原工作目录，可按需选择独立 Git worktree。调度器不会自动合并或发布。
+DSH Dispatcher（`dsh-dispatcher`）是通用 Agent Skill，供任意具备读取 Skill 和执行 CLI 权限的主代理调用。主代理负责设计、拆解和独立验收，通过 DeepSeek Harness Headless 委派调查、实现和返工。写任务默认按 `auto` 选择原目录或独立 Git worktree。调度器不会自动合并或发布。
 
 ## 安装
 
@@ -16,7 +16,7 @@ node skills/dsh-dispatcher/scripts/dispatch.mjs dashboard
 
 ### 初始化偏好
 
-新会话中调用 [`$dsh-dispatcher-init`](skills/dsh-dispatcher-init/SKILL.md)，例如「全局使用 Flash、max、direct、tiered，这个项目改用 worktree 和 strict」。也可以只设置其中一层。首次配置时，模型、思考强度、工作模式和审批模式各有一道独立选择题，每题提供推荐项。初始化会预览并将 [Auto 委派规则](skills/dsh-dispatcher/references/auto.md) 和设置写入选定的 AGENTS.md，保留原有内容。已安装主 Skill 的用户可单独补装初始化 Skill。
+新会话中调用 [`$dsh-dispatcher-init`](skills/dsh-dispatcher-init/SKILL.md)，例如「全局使用 Flash、max、auto、tiered，这个项目改用 worktree 和 strict」。也可以只设置其中一层。首次配置时，模型、思考强度、工作模式和审批模式各有一道独立选择题，每题提供推荐项。初始化会预览并将 [Auto 委派规则](skills/dsh-dispatcher/references/auto.md) 和设置写入选定的 AGENTS.md，保留原有内容。已安装主 Skill 的用户可单独补装初始化 Skill。
 
 [四项默认值](skills/dsh-dispatcher/references/cli.md#初始化与默认值) 按字段依次采用单次任务、项目、全局、内置值。新任务内置模型为 DeepSeek Flash，思考强度为 `max`。续派保留首轮设置。预设仅在调度器启动的 Headless 进程中生效，需已授权的 `deepseek-account` 账号插件。
 
@@ -34,9 +34,9 @@ Auto 下主代理直接完成简单查询和局部小改，跨模块调查、实
 
 ## 开发目录
 
-默认在已有提交的 Git 仓库根目录直接开发，保留未提交的工作。派工前核对已有改动，执行时避免同时编辑同一目录。取消或失败不会自动回滚。
+`auto` 默认在已有提交的 Git 仓库串行开发。并行写入时由主代理从首项起声明 `parallel: true`，在干净仓库自动隔离。重构和实验也优先使用独立工作树。有未提交改动时保留原目录并串行处理。派工前核对已有改动，执行时避免同时编辑同一目录。取消或失败不会自动回滚。
 
-需要隔离时，告诉主代理“这次用 worktree 开发”，或在[派工参数](skills/dsh-dispatcher/references/cli.md)中设置 `"workMode": "worktree"`。该选项要求原仓库干净，验收后由主代理集成。续派沿用原目录选择。
+需要隔离时，告诉主代理“这次用 worktree 开发”，或在[派工参数](skills/dsh-dispatcher/references/cli.md)中设置 `"workMode": "worktree"`。该选项要求原仓库干净，验收后由主代理集成。续派沿用原目录选择。`auto` 选出的干净工作树会在正常验收通过后尝试回收。有变更的工作树保留并提示原因，详见[工作树回收](skills/dsh-dispatcher/references/monitoring.md#工作树回收)。
 
 ## 后台并发
 

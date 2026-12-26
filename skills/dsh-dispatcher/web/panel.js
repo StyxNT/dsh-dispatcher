@@ -283,6 +283,8 @@ function fill(j,latest){
   lastDetail=key;
   $('project').textContent=(names.get(j.workspaceId)||j.project)+'   /   '+roles[j.role]+(latest.attempt<=1?'   /   第 1 轮':'');
   if(j.writable)$('project').textContent+=j.workMode==='direct'?'   /   原目录':'   /   独立工作树';
+  if(j.writable&&j.requestedWorkMode==='auto')$('project').textContent+='（自动选择）';
+  if(j.treeState)$('project').textContent+=j.treeState==='removed'?' · 工作树已回收':j.treeState==='changes'?' · 有改动，保留工作树':' · 工作树待检查';
   $('name').textContent=j.title;
   $('overview').textContent=j.parentId?'主任务总览':'任务统计';
   showApprovalMode(j.approval,j.permission,j.approvalVersion);
@@ -734,6 +736,7 @@ async function refresh(){
    if(tab==='dialogue')await loadDialogue(path,j,v);
    if(tab==='diff'){
      if(round||!j.writable){$('body').textContent=round?'仅最新轮次可预览当前工作区。':'只读任务没有独立工作区。';return;}
+     if(j.treeState==='removed'){$('body').textContent='工作树已回收。派工对话与验收记录仍可查看。';return;}
      if(j.workMode==='direct'&&j.status==='running'){lastDiff='';$('body').textContent='任务结束后显示本轮原目录变更。';return;}
      try{const files=await api(path+'/diff');if(v===version)drawDiff(files);}
      catch{if(v===version){lastDiff='';$('body').textContent=j.workMode==='direct'?'本轮预览不可用，请在原目录核对。':'无法读取当前工作区，可能已清理。';}}

@@ -255,10 +255,14 @@ test('direct writer excludes other direct jobs and releases on cancel',t=>{
   const cwd=join(home,'示例');
   execFileSync('git',['init','-q'],{cwd});
   execFileSync('git',['-c','user.name=Fixture','-c','user.email=example@example.invalid','commit','--allow-empty','-qm','base'],{cwd});
-  const options={role:'implement',scope:['a.txt']};
+  const options={role:'implement',scope:['a.txt'],workMode:'direct'};
   assert.equal(start('slow','hang edit:',options).workMode,'direct');
   assert.match(start('conflict','edit:',options,false,false).error,/writer locked/);
   assert.equal(existsSync(join(home,'tasks','conflict')),false);
+  const isolated=start('auto-concurrent','edit:',{...options,workMode:'auto'});
+  assert.equal(isolated.workMode,'worktree');
+  assert.equal(isolated.workModeReason,'direct_writer');
+  assert.equal(call(['wait','auto-concurrent','--timeout','8']).events[0].type,'completed');
   call(['cancel','slow']);
   assert.equal(call(['wait','slow','--timeout','8']).events[0].type,'cancelled');
   start('next','edit:',options);

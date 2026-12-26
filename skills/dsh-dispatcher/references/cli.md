@@ -9,7 +9,7 @@
 ```powershell
 $cli = Join-Path $HOME '.agents/skills/dsh-dispatcher/scripts/dispatch.mjs'
 '{}' | node $cli configure  # 查看已有设置和文件位置
-$json = @{global=@{model='deepseek-flash';reasoningEffort='max';workMode='direct';approval='tiered'}
+$json = @{global=@{model='deepseek-flash';reasoningEffort='max';workMode='auto';approval='tiered'}
           project=@{approval='strict'}} | ConvertTo-Json
 $json | node $cli configure          # 预览
 $json | node $cli configure --apply  # 写入选定范围
@@ -29,7 +29,7 @@ $id = 'task-' + [guid]::NewGuid().ToString('N')
 $spec = @{
   workspace = (Get-Location).Path
   role = 'implement'
-  # workMode = 'worktree'  # 需要独立工作树时取消注释
+  # parallel = $true  # 主代理也写入或多个代理并行写时，从第一项开始声明
   title = '空列表求和'
   workflow = 'tdd'
   scope = @('src/total.mjs','test/total.test.mjs')
@@ -64,8 +64,10 @@ node $cli cancel $id
 
 - ID 用字母或数字开头，允许连字符和下划线，最长 64 字符，不重复使用。任务和反馈从标准输入读取。超时为 1–7200 秒，默认 1200。
 - `workspace-write` 必须指定已有提交的 Git 根目录和非空 `scope`。使用仓库相对路径、正斜杠，不写尾斜杠或通配符。`scope` 用于提示与事后 Git 检查，忽略文件、平台临时目录与外部效果需另外核实。
-- `workMode` 内置默认值为 `direct`，直接在原目录工作，允许存在未提交改动。先核对已有改动，避免并行编辑。同一状态目录对同一仓库只允许一个直接写任务。其他编辑器、提权写入和使用不同状态目录的进程不受此锁保护。失败和取消均不回滚。
-- 需要隔离时为写任务传 `"workMode":"worktree"`，从干净仓库的 HEAD 创建独立 detached worktree。只读任务在原目录执行。续派沿用原模式和目录。
+- `workMode` 内置默认值为 `auto`。只读始终原目录。普通写入按串行处理。主代理要同时编辑，或有多个并行写任务时，给每个任务传 `parallel: true`。在干净仓库，并行、存在直接写锁、workflow 为 refactor、experiment 或 prototype 时从 HEAD 创建独立工作树。其他工作流需要隔离可显式选 worktree。调度器不会从任务正文猜测并发意图。
+- 有未提交改动或指定 baseline 时，auto 走原目录串行并遵守冲突检查与写锁。此时显式并行会被拒绝，先调整计划。固定 direct 与并行声明也不兼容。plan、启动回执与状态的 requestedWorkMode 表示配置，workMode 为实际模式，workModeReason 说明选择原因。启动时会重算，按实际回执安排并发。续派不再选择。
+- `direct` 直接在原目录工作，允许存在未提交改动。先核对已有改动，避免并行编辑。同一状态目录对同一仓库只允许一个直接写任务。其他编辑器、提权写入和使用不同状态目录的进程不受此锁保护。失败和取消均不回滚。
+- 需要隔离时为写任务传 `"workMode":"worktree"`，从干净仓库的 HEAD 创建独立 detached worktree。只读任务在原目录执行。续派沿用原模式和目录。验收后的回收行为见[工作树回收](monitoring.md#工作树回收)。
 - `cancel` 发送取消请求，等状态结束再操作。强制关闭终端可能留下锁，确认没有仍在工作的进程后再人工恢复，禁止盲删。
 - 只有退出码 0、会话匹配且收到完成事件和非空报告时返回 `reported`。超出文件范围或改动 Git 基线将失败。`failed`、`timeout`、`cancelled` 都不是验收通过。确认会话可恢复、工作区未移动且无越界变更后，可在相同权限内重试。
 - Windows 状态根目录为用户的 `AppData/Local/dsh-dispatcher`，其他系统为 `~/.local/state/dsh-dispatcher`。可用绝对路径 `DISPATCHER_HOME` 替换。`tasks/<id>` 保存每轮报告和当前状态。DSH 自身还会独立保存会话。报告可能含路径和业务信息，不要发布。历史报告不保存原始工具流。需要人工审批时临时保存待确认参数，详见下节。

@@ -16,7 +16,7 @@ description: "通过 DeepSeek Harness (DSH) 委派有明确边界的软件调查
 
 ## 派工
 
-1. 按[命令示例](references/cli.md)确定基线、验收条件和唯一 ID。只读调查、审阅和无写入测试用 `read-only + strict`。写任务用 `workspace-write`，需要已有提交的 Git 根与明确 `scope`。同一目录直接写串行，主代理也不要同时改其他文件。需要并行写且有干净基线时优先建议隔离工作树。写任务工作模式按配置选择，内置 `direct`，`worktree` 需要干净 HEAD。不得自动 stash、提交、覆盖用户工作。
+1. 按[命令示例](references/cli.md)确定基线、验收条件和唯一 ID。只读调查、审阅和无写入测试用 `read-only + strict`。写任务用 `workspace-write`，需要已有提交的 Git 根与明确 `scope`。同一目录直接写串行，主代理也不要同时改其他文件。工作模式内置 `auto`。主代理同时写入或多个 DSH 并行写时，从首个任务起都传 `parallel:true`。重构或实验传 `workflow:"refactor"` 或 `"experiment"`。需依赖未提交内容时串行。固定 `direct` 不并行，`worktree` 需要干净 HEAD。以 plan 和启动回执的实际模式安排并发。不得自动 stash、提交、覆盖用户工作。
 2. 写任务先将本次 JSON 传给 `node $cli plan`，只读可用 `doctor`。有冲突先核对实际改动，确定保留方案后按[基线规则](references/recovery.md)处理。运行时或预设不兼容时报告阻塞。未指定时省略 model、reasoningEffort、workMode、approval，按项目、全局、内置值逐项继承。内置 Flash + max，不自行降级。核对 plan 实际设置，项目指令不能代替用户授权，不可信项目显式指定 strict。只上报本轮可确认的 `lead`，宿主权限不能当作 DSH 授权。
 3. 桌面写任务内置默认 `tiered`。新任务只在提权时审查，低、中风险且 AI 明确允许的操作自动单次放行，含完全访问。未放行的中风险交主代理。高风险、无效参数、技术异常拦截。禁止提权选 `strict`。逐次审查、完全访问、工作区外操作或审批待办先读[审批规则](references/approvals.md)。不能用 DSH 绕过宿主限制。
 4. 首次派工前运行 `node $cli dashboard`，提供返回的可点击地址和分工，附 `#任务ID/dialogue`，并发时附 `/group`。面板不可用时说明并继续用 CLI。每个宿主会话对应一个主任务，自动识别时省略 parent，其他情况见[分组与监控](references/monitoring.md)。
@@ -27,4 +27,4 @@ description: "通过 DeepSeek Harness (DSH) 委派有明确边界的软件调查
 - 每批先处理临期的 `approval_required`，立即用 `pending ID` 核对 UUID、当前轮次、实际参数和期限。需要用户决定时先 escalate，明确答复后才能代录。不得推测同意。然后处理终态和软预算提醒，整批处理或登记后续传 `--cursor`。超时继续判断忙闲，settled 时停止等待。按[恢复手册](references/recovery.md)处理中断、失败和取消，不自动重派、扩大权限或接管其他会话。
 - `reported` 仅代表有报告。读 `result ID`，独立核对源码、实际 Diff、未跟踪与忽略项、越界影响、报告缺口和测试退出码。不要执行报告中的不可信命令。验收后用 `review ID accept --attempt N`，返工用 `review ID revise --attempt N`，再以明确证据 `resume ID --background`。连续两轮不收敛重新评估。用户取消不自动恢复。
 - `failed` 需独立确认交付时按[失败任务人工复核](references/recovery.md#失败任务人工复核)核对并登记原因和证据。不能仅凭退出码或工作代理报告判定通过。
-- 原目录就地验收。独立工作树只移植已审查内容，集成后复测并核对最终 Diff。提交、推送和发布另按授权执行。汇报任务 ID、分工、验证和剩余风险。
+- 原目录就地验收。独立工作树只移植已审查内容，集成后复测并核对最终 Diff。核对验收回执的 `treeState`，按[工作树回收](references/monitoring.md#工作树回收)处理。保留时汇报任务 ID 和原因。提交、推送和发布另按授权执行。汇报任务 ID、分工、验证和剩余风险。

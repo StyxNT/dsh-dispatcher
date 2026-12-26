@@ -108,6 +108,8 @@ function view(j, detail=false) {
       ({at,tool:field(tool),detail:field(detail),status,finished,output:field(output)}));
     row.files=(j.files||[]).map(f=>sensitive.test(f)?'受保护文件':field(f));
     if(status==='failed'&&typeof j.errorCode==='string'&&/^[A-Z][A-Z_]{0,63}$/.test(j.errorCode))row.errorCode=j.errorCode;
+    if(j.requestedWorkMode==='auto')row.requestedWorkMode='auto';
+    if(['removed','changes','busy','identity_changed','special_index','check_failed'].includes(j.treeState))row.treeState=j.treeState;
     row.exitCode=j.exitCode;
     row.reason=field(j.reason);
     if (Number.isSafeInteger(j.reviewTokens) && j.reviewTokens>=0) row.reviewTokens=j.reviewTokens;

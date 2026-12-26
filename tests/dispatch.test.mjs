@@ -106,6 +106,82 @@ test('project-only setup creates plural instructions, preserves other content an
   assert.match(call('plan',null,spec,false).error,/Invalid dispatcher settings/);
 });
 
+test('auto routes serial, parallel, high-isolation and dirty tasks without overriding explicit preferences',t=>{
+  const {call,task,workspace,env}=fixture(t);
+  const write={role:'implement',scope:['a.txt']};
+  const plan=(extra={},ok=true)=>call('plan',null,task('edit:',{...write,...extra}),ok);
+  assert.equal(plan().requestedWorkMode,'auto');
+  assert.equal(plan().workMode,'direct');
+  assert.equal(plan({parallel:true}).workMode,'worktree');
+  for(const workflow of ['refactor','experiment','prototype'])
+    assert.equal(plan({workflow}).workMode,'worktree');
+  assert.equal(plan({workflow:'refactor',workMode:'direct'}).workMode,'direct');
+  assert.equal(plan({role:'investigate',workMode:'auto',parallel:true}).workMode,'direct');
+  assert.match(plan({parallel:'yes'},false).error,/boolean/);
+  assert.match(plan({parallel:true,workMode:'direct'},false).error,/Parallel/);
+  execFileSync(process.execPath,[cli,'configure','--apply'],{env,cwd:workspace,
+    input:JSON.stringify({global:{workMode:'auto'}})});
+  assert.equal(plan({parallel:true}).workModeReason,'parallel');
+  writeFileSync(join(workspace,'draft.txt'),'user draft');
+  assert.equal(plan({workflow:'refactor'}).workModeReason,'local_changes');
+  assert.match(plan({parallel:true},false).error,/clean HEAD/);
+  assert.equal(readFileSync(join(workspace,'draft.txt'),'utf8'),'user draft');
+});
+
+test('auto removes only clean accepted worktrees and keeps review evidence',t=>{
+  const {call,task,env,review}=fixture(t);
+  const run=(id,extra={})=>call('run',id,task('edit: noop',{role:'implement',scope:['a.txt'],parallel:true,...extra}));
+  const reclaim=(id,apply=false)=>JSON.parse(execFileSync(process.execPath,[cli,'reclaim',id,...(apply?['--apply']:[])],{env}));
+  const clean=run('clean');
+  assert.equal(clean.workMode,'worktree');
+  assert.equal(clean.requestedWorkMode,'auto');
+  assert.equal(reclaim('clean',true).treeState,'ineligible');
+  assert.ok(existsSync(clean.cwd));
+  assert.equal(review('clean').treeState,'removed');
+  assert.equal(existsSync(clean.cwd),false);
+  assert.equal(review('clean').treeState,'removed');
+  assert.equal(call('result','clean').reviewHistory.length,1);
+  assert.ok(existsSync(join(env.DISPATCHER_HOME,'tasks','clean','request-1.json')));
+  assert.match(call('resume','clean','edit:',false).error,/new task/);
+  const keep=run('explicit',{workMode:'worktree'});
+  assert.equal(review('explicit').treeState,undefined);
+  assert.equal(reclaim('explicit').treeState,'ready');
+  assert.ok(existsSync(keep.cwd));
+  assert.equal(reclaim('explicit',true).treeState,'removed');
+  const ignored=run('ignored');
+  const exclude=execFileSync('git',['rev-parse','--path-format=absolute','--git-path','info/exclude'],{cwd:ignored.cwd,encoding:'utf8'}).trim();
+  writeFileSync(exclude,'local.tmp\n');
+  writeFileSync(join(ignored.cwd,'local.tmp'),'keep');
+  assert.equal(review('ignored').treeState,'changes');
+  assert.equal(readFileSync(join(ignored.cwd,'local.tmp'),'utf8'),'keep');
+  const changed=call('run','changed',task('edit:',{role:'implement',scope:['a.txt'],workflow:'refactor'}));
+  assert.equal(review('changed').treeState,'changes');
+  assert.equal(readFileSync(join(changed.cwd,'a.txt'),'utf8'),'first');
+  const resumed=call('resume','changed','edit:');
+  assert.equal(resumed.workMode,'worktree');
+  assert.equal(resumed.treeState,undefined);
+  assert.equal(resumed.cwd,changed.cwd);
+});
+
+test('auto refuses to reclaim locked worktrees and hidden local edits',t=>{
+  const {call,task,review,workspace}=fixture(t);
+  const run=id=>call('run',id,task('edit: noop',{role:'implement',workflow:'experiment',scope:['a.txt']}));
+  const locked=run('locked-tree');
+  execFileSync('git',['worktree','lock',locked.cwd],{cwd:workspace});
+  assert.equal(review('locked-tree').treeState,'busy');
+  assert.ok(existsSync(locked.cwd));
+  const hidden=run('hidden-edit');
+  execFileSync('git',['update-index','--assume-unchanged','a.txt'],{cwd:hidden.cwd});
+  writeFileSync(join(hidden.cwd,'a.txt'),'user edit');
+  assert.equal(review('hidden-edit').treeState,'special_index');
+  assert.equal(readFileSync(join(hidden.cwd,'a.txt'),'utf8'),'user edit');
+  const rework=run('rework');
+  review('rework',1,'revise');
+  assert.ok(existsSync(rework.cwd));
+  assert.equal(call('resume','rework','edit: noop').roundKind,'rework');
+  assert.equal(review('rework',2).treeState,'removed');
+});
+
 test('global worktree defaults affect only new writable tasks',t=>{
   const {workspace,env,call,task}=fixture(t);
   execFileSync(process.execPath,[cli,'configure','--apply'],{env,cwd:workspace,

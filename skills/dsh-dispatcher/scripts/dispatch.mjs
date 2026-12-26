@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync,
 import { join, relative } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {configure,modelOptions} from './settings.mjs';
-import {cleanup} from './cleanup.mjs';
+import {cleanup,reclaim} from './cleanup.mjs';
 import {git,inspect} from './changes.mjs';
 import {json,summary,current,readStatus,listJobs,brief,locked,recordReview,resumeKind} from './lifecycle.mjs';
 import {conflicts,prepare,backups,signature} from './baseline.mjs';
@@ -25,7 +25,7 @@ const worker = typeof process.send==='function' && ['run','resume'].includes(op)
   extra.length===1 && extra[0]==='--worker';
 let acknowledged=false;
 const root = join(home, 'tasks');
-const help = 'configure [--apply] < settings.json | plan | status [ID|--current] [--brief] | pending --current | events/wait --current | archive/restore ID | cleanup ID [--worktree] [--apply] | doctor | dashboard [stop] | start ID < task.json | run ID [--background] < task.json | resume ID [--background] < feedback.txt | events (ID or --any IDs) [--cursor TOKEN] | wait (ID or --any IDs) [--cursor TOKEN] [--timeout SECONDS] | bind [IDs...] | group ID < parent.json | status [ID] | result ID | cancel ID | pending ID | decide ID UUID allow|deny|escalate|user-allow|user-deny | review ID accept|revise --attempt N [--failed] [--evidence] [--correct]';
+const help = 'configure [--apply] < settings.json | plan | status [ID|--current] [--brief] | pending --current | events/wait --current | archive/restore ID | cleanup ID [--worktree] [--apply] | reclaim ID [--apply] | doctor | dashboard [stop] | start ID < task.json | run ID [--background] < task.json | resume ID [--background] < feedback.txt | events (ID or --any IDs) [--cursor TOKEN] | wait (ID or --any IDs) [--cursor TOKEN] [--timeout SECONDS] | bind [IDs...] | group ID < parent.json | status [ID] | result ID | cancel ID | pending ID | decide ID UUID allow|deny|escalate|user-allow|user-deny | review ID accept|revise --attempt N [--failed] [--evidence] [--correct]';
 const output = value => console.log(JSON.stringify(value, null, 2));
 function save(file, value) {
   const tmp = file + '.' + randomUUID();
@@ -88,7 +88,7 @@ async function main() {
     const baseline=overlap.length?signature(j,before):undefined;
     const {pendingDependencies,writerBusy}=preflight(j);
     const compatible=approval==='strict'||info.reviewCompatible;
-    return output({runtime:info.source,version:info.version,compatible,model:j.model,reasoningEffort:j.reasoningEffort,permission:j.permission,approval,workMode:j.workMode,
+    return output({runtime:info.source,version:info.version,compatible,model:j.model,reasoningEffort:j.reasoningEffort,permission:j.permission,approval,workMode:j.workMode,requestedWorkMode:j.requestedWorkMode,workModeReason:j.workModeReason,
       base:j.base,branch:before?.branch,overlap,baseline,pendingDependencies,writerBusy,
       ready:compatible&&!pendingDependencies.length&&!writerBusy&&(!overlap.length&&!j.baseline||!!baseline&&j.baseline===baseline)});
   }
@@ -106,7 +106,7 @@ async function main() {
     return output({bound:ids.length,titleAvailable:!!thread.title});
   }
   const background=['run','resume'].includes(op) && extra.length===1 && extra[0]==='--background';
-  if (!validId(id) || (!['review','decide','cleanup'].includes(op) && !background && !worker && extra.length))
+  if (!validId(id) || (!['review','decide','cleanup','reclaim'].includes(op) && !background && !worker && extra.length))
     throw Error(help);
   const dir = join(root,id);
   const file = join(dir,'state.json');
@@ -123,14 +123,32 @@ async function main() {
     return output(approvalsCommand(dir,readStatus(file),extra));
   }
   if (op === 'result')return output(current(json(file)));
-  if(['review','archive','restore','cleanup'].includes(op))return locked(dir,()=>{
+  if(['review','archive','restore','cleanup','reclaim'].includes(op))return locked(dir,()=>{
     const job=current(json(file));
     if(job.id!==id)throw Error('Task ID mismatch');
     if(op==='cleanup')return output(cleanup(dir,job,extra));
+    function persist(){
+      save(join(dir,'round-'+job.attempt+'.json'),job);
+      save(file,job);
+    }
+    if(op==='reclaim'){
+      if(extra.length>1||extra.length&&extra[0]!=='--apply')throw Error('reclaim ID [--apply]');
+      const apply=extra.length===1;
+      const treeState=reclaim(dir,job,apply);
+      if(apply&&treeState!=='ineligible'&&treeState!==job.treeState){
+        job.treeState=treeState;
+        persist();
+      }
+      return output({id,apply,treeState});
+    }
     if(op==='review'){
-      if(recordReview(job,extra,input)){
-        save(join(dir,'round-'+job.attempt+'.json'),job);
-        save(file,job);
+      if(recordReview(job,extra,input))persist();
+      if(job.workMode==='worktree'&&job.requestedWorkMode==='auto'&&job.status==='reported'&&job.review==='accept'){
+        const state=reclaim(dir,job,true);
+        if(job.treeState!==state){
+          job.treeState=state;
+          persist();
+        }
       }
       return output(brief(job));
     }
@@ -186,12 +204,14 @@ async function main() {
       if (op === 'resume') {
         const prev = previous = json(file);
         if (!prev.session || prev.status === 'running' || prev.id !== id) throw Error('No resumable session');
+        if(prev.workMode==='worktree'&&(prev.treeState==='removed'||!existsSync(prev.cwd)))
+          throw Error('Worktree no longer available. Start a new task.');
         if(prev.workMode!=='direct')inspect(prev);
         if (relative(prev.cwd,realpathSync(prev.cwd)) !== '') throw Error('Workspace moved');
         j = { ...summary(prev), attempt:prev.attempt+1 };
         if(prev.outside?.length)throw Object.assign(Error('Out-of-scope changes. Check files and use a new task.'),{errorCode:'WORKSPACE_CONFLICT',nextAction:'review_workspace'});
         delete j.audit; delete j.errorCode; delete j.nextAction;delete j.baseline;delete j.saveBaseline;
-        delete j.review; delete j.reviewedAt; delete j.files; delete j.outside;
+        delete j.treeState; delete j.review; delete j.reviewedAt; delete j.files; delete j.outside;
         delete j.error; delete j.exitCode; delete j.reason; delete j.truncated;
         task = text;
       }
@@ -240,8 +260,8 @@ async function main() {
         if(baselineFiles)save(join(dir,'baseline-'+j.attempt+'.json'),baselineFiles);
         if (worker) {
           if (!process.connected) throw Error('Startup channel closed');
-          const {attempt,pid,status,approval,permission,started,workMode}=j;
-          await new Promise((resolve,reject)=>process.send({id,attempt,pid,status,approval,permission,started,workMode},
+          const {attempt,pid,status,approval,permission,started,workMode,requestedWorkMode,workModeReason}=j;
+          await new Promise((resolve,reject)=>process.send({id,attempt,pid,status,approval,permission,started,workMode,requestedWorkMode,workModeReason},
             err=>err?reject(err):resolve()));
           acknowledged=true;
         }

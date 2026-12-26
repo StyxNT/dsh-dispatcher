@@ -7,7 +7,7 @@ const start='<!-- dsh-dispatcher:begin -->', end='<!-- dsh-dispatcher:end -->';
 const fields={
   model:v=>typeof v==='string' && /^[a-zA-Z][\w.-]{0,79}$/.test(v) && !/^(?:null|true|false|yes|no|on|off)$/i.test(v),
   reasoningEffort:v=>typeof v==='string' && /^[a-z][a-z0-9_-]{0,31}$/.test(v),
-  workMode:v=>['direct','worktree'].includes(v),
+  workMode:v=>['auto','direct','worktree'].includes(v),
   approval:v=>['strict','tiered','graded','supervised'].includes(v)
 };
 function check(data,nullable=false){
@@ -45,7 +45,7 @@ function layers(workspace){
 
 export function defaults(workspace,approval){
   const {global,project}=layers(workspace);
-  return {model:'deepseek-flash',reasoningEffort:'max',workMode:'direct',approval,
+  return {model:'deepseek-flash',reasoningEffort:'max',workMode:'auto',approval,
     ...global.settings,...project.settings};
 }
 

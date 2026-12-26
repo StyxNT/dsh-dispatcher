@@ -79,7 +79,7 @@ if (prompt.includes('early-write')) writeFileSync('extra.txt','before stop');
 if (prompt.includes('hang')) await new Promise(resolve=>setTimeout(resolve,15000));
 if (prompt.includes('edit:')) {
   assert.equal(value('--permission-mode'),'workspace-write');
-  writeFileSync(prompt.includes('escape')?'extra.txt':'a.txt',args.includes('--session-id')?'second':'first');
+  if(!prompt.includes('noop'))writeFileSync(prompt.includes('escape')?'extra.txt':'a.txt',args.includes('--session-id')?'second':'first');
 } else assert.equal(value('--permission-mode'),'read-only');
 send({type:'text',text:'final copy'});
 if (prompt.includes('broken')) console.log('corrupted');

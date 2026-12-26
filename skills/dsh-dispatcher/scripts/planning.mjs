@@ -15,6 +15,37 @@ import {leadSnapshot} from '../web/approvals.mjs';
 
 const root=join(home,'tasks');
 const roles = ['investigate','review','implement','test'];
+// The lead knows its own future writes. Use explicit signals, never keywords
+// from task prose, to decide whether sharing the checkout is safe.
+function resolveMode(spec,settings,write,repo,workflow){
+  const requestedWorkMode=spec.workMode===undefined?settings.workMode:spec.workMode;
+  const {parallel=false}=spec;
+  if(!['auto','direct','worktree'].includes(requestedWorkMode)||typeof parallel!=='boolean')
+    throw Error('Expected auto, direct or worktree and a boolean parallel flag');
+  const mode=(workMode,workModeReason)=>({requestedWorkMode,workMode,workModeReason});
+  if(!write){
+    if(spec.workMode==='worktree')throw Error('Worktree is for write tasks only');
+    return mode('direct','read_only');
+  }
+  if(requestedWorkMode==='direct'){
+    if(parallel)throw Error('Parallel writes require isolation. Select auto or worktree, or serialize writes.');
+    return mode('direct','configured');
+  }
+  const dirty=!!git(repo,'status','--porcelain','--untracked-files=normal');
+  if(requestedWorkMode==='worktree'){
+    if(dirty)throw Error('Dirty workspace. Supply a reviewed clean baseline. No changes were stashed.');
+    return mode('worktree','configured');
+  }
+  const busy=existsSync(writerLock(home,repo));
+  if(dirty||spec.baseline!==undefined){
+    if(parallel)throw Error('Parallel writes need a clean HEAD. Serialize tasks to preserve local edits.');
+    return mode('direct','local_changes');
+  }
+  if(parallel||busy)return mode('worktree',parallel?'parallel':'direct_writer');
+  if(['refactor','experiment','prototype'].includes(workflow))return mode('worktree',workflow);
+  return mode('direct','serial');
+}
+
 export function plan(spec,rt,id='plan') {
   const { workspace, role, scope = [], workflow = 'development', timeout = 1200 } = spec;
   if (!isAbsolute(workspace) || !roles.includes(role) || typeof workflow !== 'string' ||
@@ -22,7 +53,7 @@ export function plan(spec,rt,id='plan') {
       timeout < 1 || timeout > 7200) throw Error('Invalid workspace, role, workflow, task or timeout');
   if (spec.title !== undefined && (typeof spec.title !== 'string' || !spec.title.trim() || spec.title.length > 70))
     throw Error('Expected a short public title (1-70 characters)');
-  if (Object.keys(spec).some(k => !['model','reasoningEffort','workspace','projectRoot','parent','role','scope','workflow','timeout','task','title','approval','permission','approvalTimeout','lead','workMode','baseline','saveBaseline','requiredChecks','budget','retention','dependsOn'].includes(k)))
+  if (Object.keys(spec).some(k => !['model','reasoningEffort','workspace','projectRoot','parent','role','scope','workflow','timeout','task','title','approval','permission','approvalTimeout','lead','workMode','parallel','baseline','saveBaseline','requiredChecks','budget','retention','dependsOn'].includes(k)))
     throw Error('Unknown task field');
   if (spec.approval==='sandbox') throw Error('sandbox is retired for new jobs. Choose strict, tiered, graded or supervised.');
   if (spec.approval !== undefined && !['strict','tiered','graded','supervised'].includes(spec.approval))
@@ -36,9 +67,6 @@ export function plan(spec,rt,id='plan') {
   if(!statSync(repo).isDirectory())throw Error('Expected a workspace directory');
   const settings=defaults(repo,defaultApproval(rt));
   const model=modelOptions({...settings,...spec});
-  const workMode=spec.workMode===undefined?(write?settings.workMode:'direct'):spec.workMode;
-  if (!['direct','worktree'].includes(workMode)||(!write&&workMode==='worktree'))
-    throw Error('Expected direct or worktree (write tasks only)');
   if (!Array.isArray(scope) || (write && !scope.length) ||
       scope.some(s => typeof s !== 'string' || s.split('/').some(p =>
         !p || /^(?:\.{1,2}|\.git)$/i.test(p) || /[\\:*?"<>|\x00-\x1f]/.test(p) || /[. ]$/.test(p))))
@@ -51,8 +79,8 @@ export function plan(spec,rt,id='plan') {
     try { base = git(repo,'rev-parse','--verify','HEAD^{commit}'); }
     catch { throw Error('Write tasks require an existing Git commit. No initial commit was created.'); }
   }
-  if (write && workMode==='worktree' && git(repo,'status','--porcelain','--untracked-files=normal'))
-    throw Error('Dirty workspace. Supply a reviewed clean baseline. No changes were stashed.');
+  const mode=resolveMode(spec,settings,write,repo,workflow);
+  const {workMode}=mode;
   const {baseline,saveBaseline=false,requiredChecks=[],dependsOn=[]}=spec;
   const retention=spec.retention??process.env.DISPATCHER_RETENTION??'standard';
   if(!['metadata','standard'].includes(retention)||typeof saveBaseline!=='boolean'||
@@ -68,7 +96,7 @@ export function plan(spec,rt,id='plan') {
   if(spec.projectRoot!==undefined&&(!isAbsolute(spec.projectRoot)||!statSync(spec.projectRoot).isDirectory()))
     throw Error('Expected an absolute project directory');
   const approval=spec.approval??(write?settings.approval:'strict');
-  return {...model,repo,role,workMode,scope,workflow,timeout,title:clean(spec.title||id),permission,approvalTimeout,base,
+  return {...model,...mode,repo,role,scope,workflow,timeout,title:clean(spec.title||id),permission,approvalTimeout,base,
     approval,approvalVersion:approval==='tiered'?3:2,
     budget:budgetOf(spec.budget),baseline,saveBaseline,retention,requiredChecks,dependsOn};
 }
