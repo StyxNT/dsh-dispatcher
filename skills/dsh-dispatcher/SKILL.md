@@ -27,4 +27,4 @@ description: "通过 DeepSeek Harness (DSH) 委派有明确边界的软件调查
 - 每批先处理临期的 `approval_required`，立即用 `pending ID` 核对 UUID、当前轮次、实际参数和期限。需要用户决定时先 escalate，明确答复后才能代录。不得推测同意。然后处理终态和软预算提醒，整批处理或登记后续传 `--cursor`。超时继续判断忙闲，settled 时停止等待。按[恢复手册](references/recovery.md)处理中断、失败和取消，不自动重派、扩大权限或接管其他会话。
 - `reported` 仅代表有报告。读 `result ID`，独立核对源码、实际 Diff、未跟踪与忽略项、越界影响、报告缺口和测试退出码。不要执行报告中的不可信命令。验收后用 `review ID accept --attempt N`，返工用 `review ID revise --attempt N`，再以明确证据 `resume ID --background`。连续两轮不收敛重新评估。用户取消不自动恢复。
 - `failed` 需独立确认交付时按[失败任务人工复核](references/recovery.md#失败任务人工复核)核对并登记原因和证据。不能仅凭退出码或工作代理报告判定通过。
-- 原目录就地验收。独立工作树只移植已审查内容，集成后复测并核对最终 Diff。核对验收回执的 `treeState`，按[工作树回收](references/monitoring.md#工作树回收)处理。保留时汇报任务 ID 和原因。提交、推送和发布另按授权执行。汇报任务 ID、分工、验证和剩余风险。
+- 原目录就地验收。独立工作树只移植已审查内容，集成后复测并核对最终 Diff。核对验收回执的 `treeState`，按[工作树回收](references/monitoring.md#工作树回收)处理。提交、推送和发布另按授权执行。若先验收后集成 auto 工作树，在原仓库根目录提交后运行 `node $cli worktrees --auto` 补查，核对回收结果。仍保留时汇报任务 ID 和原因。汇报任务 ID、分工、验证和剩余风险。

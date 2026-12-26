@@ -128,6 +128,31 @@ test('auto routes serial, parallel, high-isolation and dirty tasks without overr
   assert.equal(readFileSync(join(workspace,'draft.txt'),'utf8'),'user draft');
 });
 
+test('auto checks integration on acceptance and after a later main commit',t=>{
+  const {call,task,workspace,env,review}=fixture(t);
+  const git=(...args)=>execFileSync('git',args,{cwd:workspace,encoding:'utf8'}).trim();
+  git('branch','-M','main');
+  const run=id=>call('run',id,task('edit:',{role:'implement',scope:['a.txt'],parallel:true}));
+  const now=run('early'),later=run('late');
+  const sweep=cwd=>JSON.parse(execFileSync(process.execPath,[cli,'worktrees','--auto'],{cwd,env}));
+  writeFileSync(join(workspace,'a.txt'),'first');
+  assert.equal(review('late').treeState,'changes');
+  assert.deepEqual(sweep(workspace),[]);
+  git('add','a.txt');
+  git('-c','user.name=Fixture','-c','user.email=example@example.invalid','commit','-qm','integrate');
+  const commit=git('rev-parse','HEAD');
+  assert.equal(review('early').treeCommit,commit);
+  assert(!existsSync(now.cwd));
+  assert.deepEqual(sweep(env.DISPATCHER_HOME),[]);
+  assert(existsSync(later.cwd));
+  assert.deepEqual(sweep(workspace),[{id:'late',state:'removed'}]);
+  assert(!existsSync(later.cwd));
+  assert.deepEqual(sweep(workspace),[]);
+  const rows=call('worktrees');
+  assert.equal(rows.length,2);
+  assert(rows.every(r=>r.state==='removed'&&r.commit===commit&&r.bytes>0&&!r.key));
+});
+
 test('auto removes only clean accepted worktrees and keeps review evidence',t=>{
   const {call,task,env,review}=fixture(t);
   const run=(id,extra={})=>call('run',id,task('edit: noop',{role:'implement',scope:['a.txt'],parallel:true,...extra}));
@@ -721,6 +746,7 @@ test('cleanup requires accepted archives and previews the exact list without del
   execFileSync(process.execPath,[...cleanupArgs,'--apply'],{env});
   assert.ok(!existsSync(tree));
   assert.equal(call('result','isolated').review,'accept');
+  assert.equal(call('result','isolated').treeState,'removed');
 });
 
 test('new tiered tasks allow one reviewed full request, keep v3 on resume and emit soft alerts',t=>{

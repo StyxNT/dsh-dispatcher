@@ -1,3 +1,4 @@
+import {setupTrees} from './trees.mjs';
 import {setupOverview,reviewNotes} from './overview.mjs';
 import {setupSplitter} from './splitter.mjs';
 import {phase,group,viewOf,parentOf} from './filter.mjs';
@@ -284,7 +285,7 @@ function fill(j,latest){
   $('project').textContent=(names.get(j.workspaceId)||j.project)+'   /   '+roles[j.role]+(latest.attempt<=1?'   /   第 1 轮':'');
   if(j.writable)$('project').textContent+=j.workMode==='direct'?'   /   原目录':'   /   独立工作树';
   if(j.writable&&j.requestedWorkMode==='auto')$('project').textContent+='（自动选择）';
-  if(j.treeState)$('project').textContent+=j.treeState==='removed'?' · 工作树已回收':j.treeState==='changes'?' · 有改动，保留工作树':' · 工作树待检查';
+  if(j.treeState)$('project').textContent+=j.treeState==='removed'?' · 工作树已回收'+(j.treeCommit?' · '+j.treeCommit.slice(0,8):''):j.treeState==='changes'?' · 有改动，保留工作树':' · 工作树待检查';
   $('name').textContent=j.title;
   $('overview').textContent=j.parentId?'主任务总览':'任务统计';
   showApprovalMode(j.approval,j.permission,j.approvalVersion);
@@ -803,4 +804,5 @@ async function schedule(){
  refreshTimer=setTimeout(schedule,document.hidden?30000:all.some(j=>j.status==='running')?1100:6000);
 }
 document.addEventListener('visibilitychange',schedule);
+setupTrees($,el,refresh);
 schedule();

@@ -36,7 +36,7 @@ Auto 下主代理直接完成简单查询和局部小改，跨模块调查、实
 
 `auto` 默认在已有提交的 Git 仓库串行开发。并行写入时由主代理从首项起声明 `parallel: true`，在干净仓库自动隔离。重构和实验也优先使用独立工作树。有未提交改动时保留原目录并串行处理。派工前核对已有改动，执行时避免同时编辑同一目录。取消或失败不会自动回滚。
 
-需要隔离时，告诉主代理“这次用 worktree 开发”，或在[派工参数](skills/dsh-dispatcher/references/cli.md)中设置 `"workMode": "worktree"`。该选项要求原仓库干净，验收后由主代理集成。续派沿用原目录选择。`auto` 选出的干净工作树会在正常验收通过后尝试回收。有变更的工作树保留并提示原因，详见[工作树回收](skills/dsh-dispatcher/references/monitoring.md#工作树回收)。
+需要隔离时，告诉主代理“这次用 worktree 开发”，或在[派工参数](skills/dsh-dispatcher/references/cli.md)中设置 `"workMode": "worktree"`。该选项要求原仓库干净，验收后由主代理集成。续派沿用原目录选择。`auto` 选出的工作树在正常验收通过后检查回收条件。干净工作树可直接回收，有改动时需逐文件核实原仓库主分支的提交。先验收后提交时，主代理在提交后补查。打开[工作树管理](http://127.0.0.1:47831/?view=worktrees)可查看大小、保留原因和回收凭据，也可勾选符合条件的工作树批量回收。详见[工作树回收](skills/dsh-dispatcher/references/monitoring.md#工作树回收)。
 
 ## 后台并发
 

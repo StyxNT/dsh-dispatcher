@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync,
 import { join, relative } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {configure,modelOptions} from './settings.mjs';
+import {inventory,applyPreview} from './worktrees.mjs';
 import {cleanup,reclaim} from './cleanup.mjs';
 import {git,inspect} from './changes.mjs';
 import {json,summary,current,readStatus,listJobs,brief,locked,recordReview,resumeKind} from './lifecycle.mjs';
@@ -25,7 +26,7 @@ const worker = typeof process.send==='function' && ['run','resume'].includes(op)
   extra.length===1 && extra[0]==='--worker';
 let acknowledged=false;
 const root = join(home, 'tasks');
-const help = 'configure [--apply] < settings.json | plan | status [ID|--current] [--brief] | pending --current | events/wait --current | archive/restore ID | cleanup ID [--worktree] [--apply] | reclaim ID [--apply] | doctor | dashboard [stop] | start ID < task.json | run ID [--background] < task.json | resume ID [--background] < feedback.txt | events (ID or --any IDs) [--cursor TOKEN] | wait (ID or --any IDs) [--cursor TOKEN] [--timeout SECONDS] | bind [IDs...] | group ID < parent.json | status [ID] | result ID | cancel ID | pending ID | decide ID UUID allow|deny|escalate|user-allow|user-deny | review ID accept|revise --attempt N [--failed] [--evidence] [--correct]';
+const help = 'configure [--apply] < settings.json | plan | status [ID|--current] [--brief] | pending --current | events/wait --current | archive/restore ID | cleanup ID [--worktree] [--apply] | reclaim ID [--apply] | worktrees [--auto] | doctor | dashboard [stop] | start ID < task.json | run ID [--background] < task.json | resume ID [--background] < feedback.txt | events (ID or --any IDs) [--cursor TOKEN] | wait (ID or --any IDs) [--cursor TOKEN] [--timeout SECONDS] | bind [IDs...] | group ID < parent.json | status [ID] | result ID | cancel ID | pending ID | decide ID UUID allow|deny|escalate|user-allow|user-deny | review ID accept|revise --attempt N [--failed] [--evidence] [--correct]';
 const output = value => console.log(JSON.stringify(value, null, 2));
 function save(file, value) {
   const tmp = file + '.' + randomUUID();
@@ -72,6 +73,16 @@ function query(){
 
 async function main() {
   if (!op || op === '--help') return console.log(help);
+  if(op==='worktrees'&&!extra.length&&(!id||id==='--auto')){
+    const rows=inventory(root,!!id);
+    if(!id)return output(rows);
+    return output(rows.map(row=>{
+      try{return applyPreview(root,row.id,row.key,save);}
+      catch{return {id:row.id,state:'check_failed'};}
+    }));
+  }
+  if(op==='reclaim'&&extra.length===2&&extra[0]==='--preview')
+    return output(applyPreview(root,id,extra[1],save));
   if(op==='configure'&&(!id||id==='--apply')&&!extra.length)
     return output(configure(realpathSync(process.cwd()),JSON.parse(input()),id==='--apply'));
   if (op === 'doctor' && !id) return output(doctor(runtime()));
@@ -126,7 +137,11 @@ async function main() {
   if(['review','archive','restore','cleanup','reclaim'].includes(op))return locked(dir,()=>{
     const job=current(json(file));
     if(job.id!==id)throw Error('Task ID mismatch');
-    if(op==='cleanup')return output(cleanup(dir,job,extra));
+    if(op==='cleanup'){
+      const result=cleanup(dir,job,extra);
+      if(result.apply&&result.worktree)persist();
+      return output(result);
+    }
     function persist(){
       save(join(dir,'round-'+job.attempt+'.json'),job);
       save(file,job);
@@ -135,11 +150,11 @@ async function main() {
       if(extra.length>1||extra.length&&extra[0]!=='--apply')throw Error('reclaim ID [--apply]');
       const apply=extra.length===1;
       const treeState=reclaim(dir,job,apply);
-      if(apply&&treeState!=='ineligible'&&treeState!==job.treeState){
+      if(apply&&['removed','changes','check_failed','busy','recovery'].includes(treeState)&&treeState!==job.treeState){
         job.treeState=treeState;
         persist();
       }
-      return output({id,apply,treeState});
+      return output({id,apply,treeState,treeCommit:job.treeCommit});
     }
     if(op==='review'){
       if(recordReview(job,extra,input))persist();

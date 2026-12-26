@@ -21,7 +21,7 @@ import {leadSnapshot, approvalHistory, sanitizeApprovals, waitingStages} from '.
 const exec = promisify(execFile);
 const port = Number(process.env.DISPATCHER_PORT || 47831);
 const root = join(home,'tasks');
-const assets = new Map(['panel.js','overview.mjs','style.css','filter.mjs','approvals.mjs','report.mjs','font.css','inbox.woff2','splitter.mjs']
+const assets = new Map(['panel.js','overview.mjs','style.css','filter.mjs','approvals.mjs','report.mjs','trees.mjs','font.css','inbox.woff2','splitter.mjs']
   .map(name=>['/'+name,name]));
 const types={js:'text/javascript',mjs:'text/javascript',html:'text/html',css:'text/css',woff2:'font/woff2'};
 const valid = id => /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id);
@@ -109,7 +109,8 @@ function view(j, detail=false) {
     row.files=(j.files||[]).map(f=>sensitive.test(f)?'受保护文件':field(f));
     if(status==='failed'&&typeof j.errorCode==='string'&&/^[A-Z][A-Z_]{0,63}$/.test(j.errorCode))row.errorCode=j.errorCode;
     if(j.requestedWorkMode==='auto')row.requestedWorkMode='auto';
-    if(['removed','changes','busy','identity_changed','special_index','check_failed'].includes(j.treeState))row.treeState=j.treeState;
+    if(typeof j.treeCommit==='string'&&/^[a-f0-9]{40,64}$/.test(j.treeCommit))row.treeCommit=j.treeCommit;
+    if(['removed','changes','recovery','busy','identity_changed','special_index','check_failed'].includes(j.treeState))row.treeState=j.treeState;
     row.exitCode=j.exitCode;
     row.reason=field(j.reason);
     if (Number.isSafeInteger(j.reviewTokens) && j.reviewTokens>=0) row.reviewTokens=j.reviewTokens;
@@ -309,7 +310,15 @@ async function preview(job,cwd,before,baseline=[]) {
   }
   return entries;
 }
+// Keep filesystem scans and Git calls off the monitor's request loop.
+async function treeCommand(...args){
+  const cli=fileURLToPath(new URL('./dispatch.mjs',import.meta.url));
+  const {stdout}=await exec(process.execPath,[cli,...args],{windowsHide:true,maxBuffer:8*1024*1024});
+  return JSON.parse(stdout);
+}
+
 export function createDashboard() {
+  let scan;
   const server=createServer(async (req,res)=>{
     const host='127.0.0.1:'+req.socket.localPort;
     const send=(code,body,type='application/json')=>{
@@ -332,6 +341,19 @@ export function createDashboard() {
       if(req.url==='/api/health' && req.method==='GET')return send(200,{service:'dsh-dispatcher',pid:process.pid});
       if(req.url==='/api/stop' && req.method==='POST'){
         send(200,{stopped:true});server.close();return;
+      }
+      if(req.url==='/api/worktrees'&&req.method==='GET'){
+        scan??=treeCommand('worktrees').finally(()=>{scan=null;});
+        return send(200,await scan);
+      }
+      const reclaimRoute=/^\/api\/worktrees\/([A-Za-z0-9_-]+)\/reclaim$/.exec(req.url);
+      if(reclaimRoute){
+        if(req.method!=='POST')return send(405,{});
+        const key=req.headers['x-tree-preview'];
+        if(req.headers.origin!=='http://'+host||!valid(reclaimRoute[1])||typeof key!=='string'||!/^[a-f0-9]{64}$/.test(key))
+          return send(403,{});
+        const result=await treeCommand('reclaim',reclaimRoute[1],'--preview',key);
+        return send(result.state==='removed'?200:409,result);
       }
       if(req.url==='/api/tasks' && req.method==='GET') return send(200,list());
       const dialogueRoute=/^\/api\/tasks\/([A-Za-z0-9_-]+)\/dialogue(?:\/([1-9]\d{0,5}))?$/.exec(req.url);

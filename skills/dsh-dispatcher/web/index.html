@@ -21,7 +21,7 @@
 <main class="wrap">
   <div class="toolbar">
     <nav id="filters" aria-label="按状态筛选"></nav>
-    <div class="live" title="仅本机可见，运行时约每秒刷新，空闲时降频"><label class="archivedFilter" title="包含已归档任务"><input type="checkbox" id="includeArchived">含归档</label><span id="connection" role="status">正在连接</span><span id="updated"></span><button id="refresh" title="立即刷新" aria-label="立即刷新"></button></div>
+    <div class="live" title="仅本机可见，运行时约每秒刷新，空闲时降频"><button class="ts-button" id="trees" aria-haspopup="dialog">工作树</button><label class="archivedFilter" title="包含已归档任务"><input type="checkbox" id="includeArchived">含归档</label><span id="connection" role="status">正在连接</span><span id="updated"></span><button id="refresh" title="立即刷新" aria-label="立即刷新"></button></div>
   </div>
   <div class="layout">
     <aside id="queue">
@@ -55,6 +55,20 @@
     </section>
   </div>
 </main>
+<dialog id="treeInfo" aria-labelledby="treeTitle">
+  <form method="dialog"><h2 id="treeTitle">工作树管理</h2><button id="closeTrees">关闭</button></form>
+  <div id="treeSummary" aria-label="按回收状态筛选"></div>
+  <div class="treeTools">
+    <input type="search" id="treeSearch" placeholder="搜索项目、任务或 ID" aria-label="搜索工作树">
+    <button id="scanTrees">重新检查</button>
+  </div>
+  <div class="treeRow treeHeading">
+    <input type="checkbox" id="selectTrees" aria-label="选择当前列表中全部可回收工作树">
+    <span>任务 / 项目</span><span>检查结果</span><span>文件大小</span>
+  </div>
+  <div id="treeList"></div>
+  <div class="treeTools"><span id="treeNote" role="status"></span><button id="reclaimTrees" disabled>回收所选</button></div>
+</dialog>
 <dialog id="groupInfo" aria-labelledby="groupTitle">
   <form method="dialog"><h2 id="groupTitle">主任务总览</h2><button>关闭</button></form>
   <div id="groupBody" aria-live="polite"></div>

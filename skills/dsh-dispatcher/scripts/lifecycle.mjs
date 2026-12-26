@@ -22,7 +22,7 @@ function latestEvent(event){
 export function brief(j){
   const {id,attempt,status,review,tools,tokens,errorCode,reviewTokens,roundKind,warnings}=j;
   const elapsed=Math.max(0,Math.floor(((j.finished?Date.parse(j.finished):Date.now())-Date.parse(j.started))/1000));
-  return {id,attempt,status,review,roundKind,workMode:j.workMode,requestedWorkMode:j.requestedWorkMode,workModeReason:j.workModeReason,treeState:j.treeState,tools,tokens,reviewTokens,errorCode,
+  return {id,attempt,status,review,roundKind,workMode:j.workMode,requestedWorkMode:j.requestedWorkMode,workModeReason:j.workModeReason,treeState:j.treeState,treeCommit:j.treeCommit,tools,tokens,reviewTokens,errorCode,
     elapsed:status==='interrupted'?null:elapsed,latest:latestEvent(j.events?.at(-1)),
     pending:status==='running'?j.approvals?.filter(a=>a.outcome==='pending'&&['lead','user'].includes(a.stage)).length:0,
     changed:j.files?.length,flags:j.audit?.flags,warnings};
