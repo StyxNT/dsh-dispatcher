@@ -71,7 +71,7 @@ export function isApprovalMode(mode) {
 }
 
 export function isLegacyApproval(mode, approvalVersion) {
-  return (mode === 'tiered' || mode === 'supervised') && approvalVersion !== APPROVAL_VERSION;
+  return (mode === 'tiered' || mode === 'supervised') && approvalVersion !== APPROVAL_VERSION && !(mode==='tiered'&&approvalVersion===3);
 }
 
 export function approvalModeLabel(mode, approvalVersion) {
@@ -87,10 +87,11 @@ export function approvalModeTitle(mode, approvalVersion) {
       ? '调度器审批策略 tiered（分级审批，旧版）：受限沙箱 + 禁止提权（无原生 ask）；每次工具经 DSH AI 逐次审查，低风险与明确允许的中风险自动放行，未放行的中风险交主代理，高风险、提权或异常拦截'
       : '调度器审批策略 supervised（逐次确认，旧版）：受限沙箱 + 禁止提权（无原生 ask）；每次工具经 DSH AI 逐次审查并交主代理逐次确认，高风险、提权或异常拦截';
   }
+  if(mode==='tiered'&&approvalVersion===3)return 'tiered 分级审批 · 第 3 版 · 桌面写任务默认 · 受限沙箱 + 原生 ask。'+approvalReviewTitle(mode,approvalVersion);
   if (mode === 'graded') return '调度器策略 graded（逐次分级）。' + approvalReviewTitle(mode, approvalVersion);
   if (mode === 'sandbox') return '调度器审批策略 sandbox（仅审提权，限历史任务）：受限沙箱 + 原生 ask，无 DSH AI 自动审查；仅原生提权申请交主代理审核，必要时转用户';
   if (mode === 'strict') return '调度器审批策略 strict（仅沙箱）：受限沙箱 + 原生 never，禁止提权且无 DSH AI 自动审查，不转交主代理或用户';
-  if (mode === 'tiered') return '调度器审批策略 tiered（分级审批，默认）：受限沙箱 + 原生 ask；仅原生提权请求触发 DSH AI 审查，普通工具不审；低/中风险允许可单次授权，完全访问及未放行的中风险交主代理，高风险或异常拦截';
+  if (mode === 'tiered') return '调度器审批策略 tiered（分级审批，第 2 版）：受限沙箱 + 原生 ask；仅原生提权请求触发 DSH AI 审查，普通工具不审；低/中风险允许可单次授权，完全访问及未放行的中风险交主代理，高风险或异常拦截';
   return '调度器审批策略 supervised（逐次确认）：受限沙箱 + 原生 ask；每次工具调用（含原生提权）均经 DSH AI 审查并交主代理逐次确认，高风险或异常拦截';
 }
 
@@ -98,7 +99,7 @@ export function approvalNativePolicy(mode, approvalVersion) {
   if (!isApprovalMode(mode)) return null;
   if (mode === 'sandbox') return 'ask';
   if (mode === 'strict') return 'never';
-  return approvalVersion === APPROVAL_VERSION ? 'ask' : 'never';
+  return approvalVersion === APPROVAL_VERSION || (mode==='tiered'&&approvalVersion===3) ? 'ask' : 'never';
 }
 
 export function approvalNativeLabel(mode, approvalVersion) {
@@ -150,6 +151,7 @@ export function approvalReviewTitle(mode, approvalVersion) {
       : 'DSH 自动审查（旧版）：每次工具调用逐次 AI 审查并交主代理逐次确认；禁止提权，高风险或异常拦截';
   }
   if (mode === 'graded') return 'DSH 逐次审查。低、中风险且明确允许时自动通过。未放行的中风险和低、中风险的单次完全访问交主代理复核。高风险或异常拦截。';
+  if(mode==='tiered'&&approvalVersion===3)return '仅提权时审查。低、中风险且 AI 明确允许时单次放行，含完全访问。未放行的中风险交主代理，高风险或异常拦截。';
   if (scope === 'escalation') {
     return 'DSH 自动审查范围：仅原生提权请求触发 AI 审查，普通工具不审；低/中风险允许可单次授权，完全访问及未放行的中风险交主代理，高风险或异常拦截';
   }

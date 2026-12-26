@@ -1,3 +1,4 @@
+import {setupOverview,reviewNotes} from './overview.mjs';
 import {setupSplitter} from './splitter.mjs';
 import {phase,group,viewOf,parentOf} from './filter.mjs';
 import {visibleApprovals,approvalSummary,approvalStatus,APPROVAL_ACTOR_LABELS,APPROVAL_STAGE_LABELS,approvalModeLabel,approvalModeTitle,isApprovalMode,isLegacyApproval,approvalBadges,leadLabel} from './approvals.mjs';
@@ -88,7 +89,7 @@ function focusReader(active){
 focusReader(false);
 $('focus').onclick=()=>focusReader(!document.body.classList.contains('reading'));
 document.addEventListener('keydown',e=>{
- if(e.key==='Escape'&&!$('confirm').open&&document.body.classList.contains('reading')){
+ if(e.key==='Escape'&&!document.querySelector('dialog[open]')&&document.body.classList.contains('reading')){
    focusReader(false);$('focus').focus();
  }
 });
@@ -131,8 +132,11 @@ function update(id){
  if(id)selectRow(id);
  renderList();refresh();
 }
+$('includeArchived').onchange=()=>update();
+setupOverview($,el,api,()=>current,roles,fmt);
 function renderList(){
- const state=viewOf(all,{workspace,parent:parentTask,query:$('search').value,filter,selected});
+ const visible=all.filter(j=>!j.archived||$('includeArchived').checked);
+ const state=viewOf(visible,{workspace,parent:parentTask,query:$('search').value,filter,selected});
  const {workspaces,parents,counts,rows}=state;
  parentTask=state.parent;
  storage.set('parentTask',parentTask);
@@ -173,7 +177,7 @@ function renderList(){
    b.dataset.id=j.id;
    b.setAttribute('aria-current',String(j.id===selected));
    const name=names.get(j.workspaceId)||j.project;
-   const title=el('strong','',j.title), project=el('span','repo');
+   const title=el('strong','',(j.archived?'[归档] ':'')+j.title), project=el('span','repo');
    const context=j.parentTitle&&!parentTask ? (workspace?j.parentTitle:name+' / '+j.parentTitle) : name;
    project.append(el('span','',context));
    const wait=waitingLabel(j.approvalWaiting);
@@ -202,7 +206,7 @@ function renderList(){
    $('empty').replaceChildren(el('h2','',all.length?'没有匹配的任务':'等待第一条派工'));
    if(all.length){
      const b=el('button','ts-button','清除筛选');
-     b.onclick=()=>{workspace='';parentTask='';filter='all';$('search').value='';update();$('workspace').focus()};
+     b.onclick=()=>{$('includeArchived').checked=true;workspace='';parentTask='';filter='all';$('search').value='';update();$('workspace').focus()};
      $('empty').append(b);
    }
  }
@@ -274,6 +278,7 @@ function fill(j,latest){
   $('project').textContent=(names.get(j.workspaceId)||j.project)+'   /   '+roles[j.role]+(latest.attempt<=1?'   /   第 1 轮':'');
   if(j.writable)$('project').textContent+=j.workMode==='direct'?'   /   原目录':'   /   独立工作树';
   $('name').textContent=j.title;
+  $('overview').textContent=j.parentId?'主任务总览':'任务统计';
   showApprovalMode(j.approval,j.permission,j.approvalVersion);
   hostLabel.textContent=leadLabel(j.lead);
   hostLabel.title=j.lead?'主代理宿主权限快照（仅展示） · '+Object.values(j.lead).join(' / '):'主代理宿主权限未记录（不影响 DSH 沙箱与调度器策略）';
@@ -282,6 +287,8 @@ function fill(j,latest){
   $('parentLink').title='查看此主任务在全部工作区的派工 · '+(j.parentTitle||'');
   $('badge').replaceChildren(badge(j));
   $('meta').textContent=j.id+'  ·  '+new Date(j.started).toLocaleString('zh-CN',{hour12:false})+(j.preset==='flash-max'?'  ·  DeepSeek Flash · max':'');
+  const kind={rework:'返工',continue:'继续开发',retry:'重试'}[j.roundKind];
+  if(kind)$('meta').textContent+=' · '+kind;
   $('stop').hidden=j.status!=='running'||!!round;
   $('stop').disabled=!!j.cancelling;
   $('round').hidden=latest.attempt<=1;
@@ -409,7 +416,7 @@ function historySteps(r,mode,approvalVersion){
    let label=historyLabels[step.event];
    if(step.event==='start')label=mode==='sandbox'?'DSH 记录原生权限申请':r.target?'DSH 开始审查提权申请':legacy?'旧版 DSH 逐次自动审查':label;
    if(step.event==='auto_ask' && step.risk==='high' && mode==='graded')label='旧版规则下，DSH 判定高风险后交主代理复核';
-   if(step.event==='native_ask' && r.target==='danger-full-access' && r.risk)label='单次完全访问必须由主代理复核';
+   if(step.event==='native_ask' && r.target==='danger-full-access' && r.risk)label=mode==='tiered'&&approvalVersion===3?'AI 未放行，等待主代理复核':'单次完全访问必须由主代理复核';
    if(['allow','deny'].includes(step.event)){
      label=(step.by==='user'?'用户（主代理代录）':'主代理')+(step.event==='allow'?'批准本次调用':'拒绝本次调用');
    }
@@ -512,7 +519,7 @@ function approvalCard(records,previous,tokens,mode,unavailable,approvalVersion){
  return box;
 }
 async function loadDialogue(path,j,v){
- const key=JSON.stringify([j.id,j.attempt,j.status,j.finished,j.review,j.reviewedAt,j.activityVersion,j.events,j.cancelling,j.approvals,j.approval,j.permission,j.approvalVersion,j.reviewTokens,j.historyVersion]);
+ const key=JSON.stringify([j.id,j.attempt,j.status,j.finished,j.review,j.reviewedAt,j.activityVersion,j.events,j.cancelling,j.approvals,j.approval,j.permission,j.approvalVersion,j.reviewTokens,j.historyVersion,j.warnings,j.flags]);
  if(lastDialogue===key)return;
  const area=$('body');
  try{
@@ -534,7 +541,8 @@ async function loadDialogue(path,j,v){
    if(approvals)cards.push(approvals);
    cards.push(messageCard('DSH',d.reply?'执行报告':waiting?'执行中':(labels[phase(j)]||'未返回'),j.finished,
      d.reply,d.replyTruncated,waiting?(j.cancelling?'正在停止任务…':'等待 DSH 返回下一步…'):'本轮没有收到最终回复。'));
-   if(j.review && j.reviewedAt){
+   reviewNotes(el,cards,j,d,time);
+   if(!d.reviews?.length && j.review && j.reviewedAt){
      const review=el('div','decision '+(j.review==='accept'?'done':''));
      review.append(icon(j.review==='accept'?'accepted':'review'),el('strong','','主代理'+(j.review==='accept'?'验收通过':'要求返工')),el('time','',time(j.reviewedAt)));
      cards.push(review);
@@ -565,6 +573,7 @@ async function refresh(){
      const [targetId,view,scope]=target.split('/');
      const linked=all.find(j=>j.id===targetId);
      if(linked){
+        if(linked.archived)$('includeArchived').checked=true;
        if(workspace && workspace!==linked.workspaceId)workspace=linked.workspaceId;
        if(scope==='group' && linked.parentId){
          workspace='';parentTask=linked.parentId;
@@ -647,4 +656,12 @@ $('stop').onclick=()=>{
  $('confirm').showModal();
 };
 $('back').onclick=()=>$('confirm').close();
-refresh();setInterval(refresh,1100);
+let refreshTimer;
+async function schedule(){
+ clearTimeout(refreshTimer);
+ await refresh();
+ clearTimeout(refreshTimer);
+ refreshTimer=setTimeout(schedule,document.hidden?30000:all.some(j=>j.status==='running')?1100:6000);
+}
+document.addEventListener('visibilitychange',schedule);
+schedule();

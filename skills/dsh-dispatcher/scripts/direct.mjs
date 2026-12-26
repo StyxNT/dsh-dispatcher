@@ -1,18 +1,16 @@
 import {createHash} from 'node:crypto';
 import {lstatSync,readlinkSync,realpathSync,writeFileSync,unlinkSync} from 'node:fs';
 import {join,relative} from 'node:path';
+import {writerLock,inScope as allowed} from './baseline.mjs';
 
 const hash=value=>createHash('sha256').update(value).digest('hex');
-const allowed=(j,f)=>j.scope.some(s=>f===s||f.startsWith(s+'/'));
-
 // One direct writer per checkout and dispatcher home. Leave orphan locks for
 // manual inspection because a child process can outlive its supervisor.
 export function acquireWriter(home,j){
-  const key=process.platform==='win32'?j.repo.toLowerCase():j.repo;
-  const lock=join(home,'writer-'+hash(key)+'.lock');
+  const lock=writerLock(home,j.repo);
   try {writeFileSync(lock,JSON.stringify({id:j.id,pid:process.pid}),{flag:'wx',mode:0o600});}
   catch(e){
-    if(e.code==='EEXIST')throw Error('Direct writer locked. Check active jobs and orphan processes before removing '+lock);
+    if(e.code==='EEXIST')throw Object.assign(Error('Direct writer locked. Inspect active jobs and orphan processes.'),{errorCode:'WRITER_BUSY',nextAction:'check_writer'});
     throw e;
   }
   return ()=>unlinkSync(lock);

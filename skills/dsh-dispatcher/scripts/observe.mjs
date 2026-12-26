@@ -3,6 +3,7 @@ import {join} from 'node:path';
 import {approvalsCommand} from './approvals.mjs';
 import {watchUntil} from './watch.mjs';
 
+import {validWarning} from './budget.mjs';
 const terminal = new Map([
   ['reported','completed'], ['failed','failed'], ['timeout','timeout'],
   ['cancelled','cancelled'], ['interrupted','interrupted']
@@ -21,20 +22,21 @@ function decode(token) {
     const decoded=JSON.parse(data);
     if(!Array.isArray(decoded)||decoded.length!==2)throw Error();
     const [version,rows]=decoded;
-    if(version!==1 || !Array.isArray(rows) || rows.length>64)throw Error();
+    if(![1,2].includes(version) || !Array.isArray(rows) || rows.length>64)throw Error();
     const result=new Map();
     for(const row of rows) {
-      if(!Array.isArray(row)||row.length!==4)throw Error();
-      const [id,attempt,notice,status]=row;
+      if(!Array.isArray(row)||row.length!==(version===1?4:5))throw Error();
+      const [id,attempt,notice,status,warn=0]=row;
+      if(!count(warn)||warn>4)throw Error();
       if(!validId(id)||result.has(id)||!count(attempt)||!count(notice)||
           !(status==='running'||terminal.has(status)))throw Error();
-      result.set(id,{attempt,notice,status});
+      result.set(id,{attempt,notice,status,warn});
     }
     return result;
   } catch { throw Error('Invalid event cursor'); }
 }
 
-function parse(op,args) {
+function parse(op,args,empty) {
   const ids=[], flags=new Set();
   let seconds=60, cursor;
   for(let i=0;i<args.length;i++){
@@ -49,17 +51,17 @@ function parse(op,args) {
     }
     throw Error('Invalid event option or task ID');
   }
-  if(!ids.length || ids.length>64 || new Set(ids).size!==ids.length || (ids.length>1&&!flags.has('--any')))
+  if((!ids.length&&!empty) || ids.length>64 || new Set(ids).size!==ids.length || (ids.length>1&&!flags.has('--any')))
     throw Error('Supply one task ID or --any with 1–64 unique IDs');
   return {ids,previous:decode(cursor),timeoutMs:seconds*1000};
 }
 
-export async function observe(op,args,root,readStatus) {
-  const {ids,previous,timeoutMs}=parse(op,args);
+export async function observe(op,args,root,readStatus,empty=false) {
+  const {ids,previous,timeoutMs}=parse(op,args,empty);
   const dirs=ids.map(id=>join(root,id));
   let last;
   function probe(){
-    const urgent=[], ended=[], active=[], marks=[];
+    const urgent=[], warnings=[], ended=[], active=[], marks=[];
     for(const [i,id] of ids.entries()){
       const dir=dirs[i];
       let job;
@@ -72,7 +74,10 @@ export async function observe(op,args,root,readStatus) {
       const seen=prior?.attempt===attempt ? prior : null;
       const notice=job.historyVersion??0;
       if(!count(notice))throw Error('Invalid approval counter');
-      marks.push([id,attempt,notice,status]);
+      const alerts=Array.isArray(job.warnings)?job.warnings.filter(validWarning).slice(0,4):[];
+      marks.push([id,attempt,notice,status,alerts.length]);
+      if(!existsSync(join(dir,'cancel')))for(const key of alerts.slice(seen?.warn??0))
+        warnings.push({task:id,attempt,type:'budget_warning',key});
       if(status!=='running'){
         if(seen?.status!==status)ended.push({task:id,attempt,type:terminal.get(status),status});
         continue;
@@ -87,8 +92,8 @@ export async function observe(op,args,root,readStatus) {
       }
     }
     urgent.sort((a,b)=>Date.parse(a.expires)-Date.parse(b.expires));
-    const events=[...urgent,...ended];
-    const cursor=Buffer.from(JSON.stringify([1,marks])).toString('base64url');
+    const events=[...urgent,...ended,...warnings];
+    const cursor=Buffer.from(JSON.stringify([2,marks])).toString('base64url');
     last={events,cursor,active,reason:events.length?'events':active.length?'idle':'settled'};
     return events.length || !active.length ? last : null;
   }

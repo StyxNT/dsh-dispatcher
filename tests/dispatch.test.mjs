@@ -31,7 +31,10 @@ function fixture(t) {
     assert.equal(r.status,ok?0:1,r.stdout+r.stderr);
     return JSON.parse(r.stdout);
   }
-  return {call,task,workspace,env};
+  function review(id,attempt=1,verdict='accept'){
+    return JSON.parse(execFileSync(process.execPath,[cli,'review',id,verdict,'--attempt',String(attempt)],{env,encoding:'utf8'}));
+  }
+  return {call,task,workspace,env,review};
 }
 test('doctor, read-only, metadata, redaction and duplicate ids', t=>{
   const {call,task} = fixture(t);
@@ -50,7 +53,7 @@ test('doctor, read-only, metadata, redaction and duplicate ids', t=>{
   call('run','../x',task('invalid'),false);
 });
 test('generic lead-agent prompt, model preset and isolated process records',t=>{
-  const {call,task,env}=fixture(t);
+  const {call,task,env,review}=fixture(t);
   const r=call('run','prompt',task('调查'));
   assert.equal(r.status,'reported');
   assert.equal(r.answer,'OK token=[REDACTED]');
@@ -60,10 +63,12 @@ test('generic lead-agent prompt, model preset and isolated process records',t=>{
   assert.deepEqual(transcript(1).blocks.map(b=>b.text),['fixture block password=[REDACTED]','checking fixture']);
   assert(!JSON.stringify(r).includes('fixture block'));
   assert(!JSON.stringify(call('status','prompt')).includes('checking fixture'));
+  review('prompt');
   const next=call('resume','prompt','continue');
   assert.equal(next.activityVersion,r.activityVersion);
   assert.equal(transcript(2).blocks.length,2);
   env.DISPATCHER_ACTIVITY='off';
+  review('prompt',2);
   const last=call('resume','prompt','stop recording');
   assert.equal(last.activityVersion,0);
   assert(!existsSync(join(dir,'activity-3.json')));
@@ -75,7 +80,7 @@ test('isolated worktree and exact-session resume', t=>{
   assert.equal(r.approval,'strict');
   assert.deepEqual(r.approvals,[]);
   assert.deepEqual(r.files,['a.txt']);
-  const review=verdict=>JSON.parse(execFileSync(process.execPath,[cli,'review','w',verdict],{env,encoding:'utf8'}));
+  const review=verdict=>JSON.parse(execFileSync(process.execPath,[cli,'review','w',verdict,'--attempt',verdict==='revise'?'1':'2'],{env,encoding:'utf8'}));
   assert.equal(review('revise').review,'revise');
   const next=call('resume','w','edit: 继续');
   assert.equal(next.attempt,2);
@@ -117,6 +122,7 @@ test('parent metadata is local to the task, stable on resume and assignable once
   assert.equal(result.cwd,workspace);
   assert(!JSON.stringify(result).includes(parent.title));
   assert.deepEqual(JSON.parse(readFileSync(path('child'),'utf8')),parent);
+  execFileSync(process.execPath,[cli,'review','child','accept','--attempt','1'],{env});
   assert.equal(call('resume','child','inspect again').attempt,2);
   assert.deepEqual(JSON.parse(readFileSync(path('child'),'utf8')),parent);
   call('run','legacy',task('inspect'));
@@ -161,6 +167,7 @@ test('host thread overrides per-goal labels across workspaces and remains stable
   call('run','other',task('inspect'));
   assert.notEqual(lookup('other').parentId,first.parentId);
   call('bind','old','',false);
+  execFileSync(process.execPath,[cli,'review','one','accept','--attempt','1'],{env});
   call('resume','one','inspect again');
   assert.equal(lookup('one').parentId,first.parentId);
   env.DISPATCHER_THREAD_ID='another-host/thread';
@@ -236,6 +243,7 @@ test('dialogue requests are stored per round without prompts or secrets',t=>{
     'pem-secret-body','You are a DSH worker','supervised by the lead agent',
     'Assignment from the lead agent','private intermediate'])
     assert(!raw1.includes(secret),secret);
+  execFileSync(process.execPath,[cli,'review','dialogue-rounds','accept','--attempt','1'],{env});
   call('resume','dialogue-rounds','second feedback token=round-two-secret\nline two');
   const req2=JSON.parse(readFileSync(join(dir,'request-2.json'),'utf8'));
   assert.deepEqual(req2,{text:'second feedback token=[REDACTED]\nline two',truncated:false});
@@ -261,19 +269,20 @@ test('dialogue requests truncate at 32000 characters',t=>{
   assert.match(req.text,/^report line\n/);
 });
 test('tiered IPC starts before assignment, preserves sandbox and resets on resume', t=>{
-  const {call,task,workspace}=fixture(t);
+  const {call,task,workspace,env}=fixture(t);
   call('run','bad-mode',task('test',{approval:'full'}),false);
   const result=call('run','tier',task('test',{approval:'tiered'}));
   assert.equal(result.reviewTokens,300);
   assert.equal(result.approvals[0].by,'auto');
   assert.equal(result.approvals[0].outcome,'allowed');
+  execFileSync(process.execPath,[cli,'review','tier','accept','--attempt','1'],{env});
   const again=call('resume','tier','medium');
   assert.equal(again.approvals[0].risk,'medium');
   assert.equal(again.approvals[0].by,'auto');
   assert.equal(again.approvals[0].outcome,'allowed');
   assert.deepEqual(call('pending','tier'),[]);
   assert.equal(again.approval,'tiered');
-  assert.equal(again.approvalVersion,2);
+  assert.equal(again.approvalVersion,3);
   assert.equal(again.reviewTokens,300);
   assert.equal(again.approvals.length,1);
   assert.notEqual(again.approvals[0].id,result.approvals[0].id);
@@ -323,10 +332,11 @@ test('desktop defaults to tiered and unversioned jobs resume without gaining nat
   assert.equal(defaultApproval({source:'cli'}),'strict');
   const {call,task,env}=fixture(t);
   const first=call('run','prior',task('test',{approval:'tiered'}));
-  assert.equal(first.approvalVersion,2);
+  assert.equal(first.approvalVersion,3);
   const file=join(env.DISPATCHER_HOME,'tasks','prior','state.json');
   delete first.approvalVersion;
   writeFileSync(file,JSON.stringify(first));
+  execFileSync(process.execPath,[cli,'review','prior','accept','--attempt','1'],{env});
   const old=call('resume','prior','test');
   assert.equal(old.approvalVersion,undefined);
   assert.equal(old.approval,'tiered');
@@ -371,6 +381,7 @@ test('direct default preserves staged and untracked changes and guards resume',t
   const preview=readFileSync(join(dir,'preview-1.json'),'utf8');
   assert.match(preview,/\+first/);
   assert.doesNotMatch(preview,/b.txt|c.txt/);
+  execFileSync(process.execPath,[cli,'review','direct','accept','--attempt','1'],{env});
   assert.equal(call('resume','direct','edit:').cwd,workspace);
   assert.equal(readFileSync(join(workspace,'a.txt'),'utf8'),'second');
   assert.equal(readFileSync(join(workspace,'c.txt'),'utf8'),'untracked');
@@ -385,11 +396,132 @@ test('direct default preserves staged and untracked changes and guards resume',t
 test('direct edit of an existing change hides prior content and detects an index change before resume',t=>{
   const {call,task,workspace,env}=fixture(t);
   writeFileSync(join(workspace,'a.txt'),'draft');
-  const r=call('run','draft',task('edit:',{role:'implement',scope:['a.txt']}));
+  const spec=task('edit:',{role:'implement',scope:['a.txt']});
+  const {baseline,overlap,ready}=call('plan',null,spec);
+  assert.deepEqual(overlap,['a.txt']);
+  assert.equal(ready,false);
+  assert.equal(call('run','draft',spec,false).errorCode,'WORKSPACE_CONFLICT');
+  const r=call('run','draft',JSON.stringify({...JSON.parse(spec),baseline}));
   assert.deepEqual(r.files,['a.txt']);
   const saved=readFileSync(join(env.DISPATCHER_HOME,'tasks','draft','preview-1.json'),'utf8');
   assert.match(saved,/已有改动/);
   assert.doesNotMatch(saved,/draft|original/);
   execFileSync('git',['add','a.txt'],{cwd:workspace});
   assert.match(call('resume','draft','edit:',false).error,/changed since/);
+});
+
+test('attempt-bound review, idempotence, corrections, dependencies and current thread',t=>{
+  const {call,task,env}=fixture(t);
+  env.DISPATCHER_THREAD_ID='fixture-current';
+  const run=(args,input='',ok=true)=>{
+    const result=spawnSync(process.execPath,[cli,...args],{env,input,encoding:'utf8'});
+    assert.equal(result.status,ok?0:1,result.stdout);
+    return JSON.parse(result.stdout);
+  };
+  call('run','alpha',task('read'));
+  assert.match(call('resume','alpha','again',false).error,/Review/);
+  assert.equal(run(['status','--current','--brief'])[0].id,'alpha');
+  assert.equal(run(['status','alpha','--brief']).events,undefined);
+  const batch=run(['events','--current']);
+  assert.equal(batch.events[0].task,'alpha');
+  assert.deepEqual(run(['pending','--current']),[]);
+  env.DISPATCHER_THREAD_ID='other';
+  assert.deepEqual(run(['status','--current']),[]);
+  assert.equal(run(['wait','--current','--timeout','0']).reason,'settled');
+  env.DISPATCHER_THREAD_ID='fixture-current';
+  const next=task('read',{dependsOn:['alpha']});
+  assert.equal(call('run','beta',next,false).errorCode,'DEPENDENCY_PENDING');
+  const review=['review','alpha','revise','--attempt'];
+  run([...review,'2'],'',false);
+  run([...review,'1']);
+  run([...review,'1']);
+  assert.equal(call('result','alpha').reviewHistory.length,1);
+  run(['review','alpha','accept','--attempt','1'],'',false);
+  run(['review','alpha','accept','--attempt','1','--correct','--evidence'],JSON.stringify({reason:'checked',evidence:'token=fictional-value'}));
+  const record=call('result','alpha');
+  assert.equal(record.reviewHistory.length,2);
+  assert.equal(record.reviewHistory[1].evidence,'token=[REDACTED]');
+  assert.equal(call('run','beta',next).status,'reported');
+  assert.equal(call('resume','alpha','read').roundKind,'continue');
+  run([...review,'1'],'',false);
+  run([...review,'2']);
+  assert.equal(call('resume','alpha','read').roundKind,'rework');
+});
+test('metadata retention omits request, reply, activity and preview on disk',t=>{
+  const {call,task,env}=fixture(t);
+  const r=call('run','private',task('private fixture body',{retention:'metadata'}));
+  assert.ok(r.answer);
+  const dir=join(env.DISPATCHER_HOME,'tasks','private');
+  assert(!existsSync(join(dir,'request-1.json')));
+  assert(!existsSync(join(dir,'activity-1.json')));
+  assert.equal(call('result','private').answer,undefined);
+  assert(!readFileSync(join(dir,'round-1.json'),'utf8').includes('private fixture body'));
+});
+test('preflight catches stale baseline, protected backup provides relative preview and conflicts explain recovery',t=>{
+  const {call,task,workspace,env}=fixture(t);
+  const draft=join(workspace,'a.txt');
+  const opts={role:'implement',scope:['a.txt']};
+  writeFileSync(draft,'personal draft');
+  const pre=()=>call('plan',null,task('edit:',opts));
+  const a=pre();
+  writeFileSync(draft,'newer draft contents');
+  assert.equal(call('run','overlap',task('edit:',{...opts,baseline:a.baseline}),false).errorCode,'WORKSPACE_CONFLICT');
+  const checked=pre();
+  assert.equal(call('run','overlap',task('edit:',{...opts,baseline:checked.baseline,saveBaseline:true})).status,'reported');
+  const dir=join(env.DISPATCHER_HOME,'tasks','overlap');
+  assert.equal(JSON.parse(readFileSync(join(dir,'baseline-1.json')))[0].text,'newer draft contents');
+  assert.match(readFileSync(join(dir,'preview-1.json'),'utf8'),/-newer draft contents/);
+  assert.equal(call('run','exit',task('nonzero'),false).errorCode,'PROCESS_EXIT');
+  assert.equal(call('run','outside',task('edit: escape',{...opts,baseline:pre().baseline}),false).errorCode,'OUT_OF_SCOPE');
+  assert.equal(call('resume','outside','edit:',false).errorCode,'WORKSPACE_CONFLICT');
+});
+
+test('cleanup requires accepted archives and previews the exact list without deleting baselines or worktrees',t=>{
+  const {call,task,env,review}=fixture(t);
+  call('run','archive-test',task('read'));
+  const dir=join(env.DISPATCHER_HOME,'tasks','archive-test');
+  const request=join(dir,'request-1.json');
+  assert.match(call('cleanup','archive-test','',false).error,/archived/);
+  review('archive-test');
+  assert.ok(call('archive','archive-test').archived);
+  assert.match(call('resume','archive-test','read',false).error,/Restore/);
+  const dry=call('cleanup','archive-test');
+  assert.ok(dry.files.includes('request-1.json'));
+  assert.ok(existsSync(request));
+  writeFileSync(join(dir,'baseline-1.json'),'[]');
+  execFileSync(process.execPath,[cli,'cleanup','archive-test','--apply'],{env});
+  assert(!existsSync(request));
+  assert.ok(existsSync(join(dir,'baseline-1.json')));
+  assert.equal(call('restore','archive-test').archived,false);
+  assert.equal(call('result','archive-test').review,'accept');
+  call('run','isolated',task('edit:',{role:'implement',workMode:'worktree',scope:['a.txt']}));
+  review('isolated');
+  call('archive','isolated');
+  const result=spawnSync(process.execPath,[cli,'cleanup','isolated','--worktree','--apply'],{env,encoding:'utf8'});
+  assert.equal(result.status,1);
+  assert.match(result.stdout,/clean original/);
+  const tree=join(env.DISPATCHER_HOME,'tasks','isolated','tree');
+  assert.equal(readFileSync(join(tree,'a.txt'),'utf8'),'first');
+  writeFileSync(join(tree,'a.txt'),'original');
+  const cleanupArgs=[cli,'cleanup','isolated','--worktree'];
+  const preview=JSON.parse(execFileSync(process.execPath,cleanupArgs,{env}));
+  assert.equal(preview.worktree,true);
+  assert.ok(existsSync(tree));
+  execFileSync(process.execPath,[...cleanupArgs,'--apply'],{env});
+  assert.ok(!existsSync(tree));
+  assert.equal(call('result','isolated').review,'accept');
+});
+
+test('new tiered tasks allow one reviewed full request, keep v3 on resume and emit soft alerts',t=>{
+  const {call,task,review}=fixture(t);
+  const j=call('run','full',task('full-test',{approval:'tiered',timeout:6,budget:{warnTools:1,warnTokens:10}}));
+  assert.equal(j.approvalVersion,3);
+  assert.equal(j.approvals.length,1);
+  assert.equal(j.approvals[0].target,'danger-full-access');
+  assert.equal(j.approvals[0].by,'auto');
+  assert.equal(j.approvals[0].outcome,'allowed');
+  assert.deepEqual(j.warnings,['warnTools','warnTokens']);
+  assert.deepEqual(call('events','full').events.map(e=>e.type),['completed','budget_warning','budget_warning']);
+  review('full');
+  assert.equal(call('resume','full','medium full-test').approvalVersion,3);
 });

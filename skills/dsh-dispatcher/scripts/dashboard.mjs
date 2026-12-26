@@ -4,9 +4,13 @@ import {createHash} from 'node:crypto';
 import {readFileSync, readdirSync, existsSync, writeFileSync, realpathSync, lstatSync} from 'node:fs';
 import {join, relative, isAbsolute} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {execFile, spawn} from 'node:child_process';
+import {execFile,spawnSync, spawn} from 'node:child_process';
 import {promisify} from 'node:util';
 import {setTimeout as delay} from 'node:timers/promises';
+import {summarize} from './metrics.mjs';
+import {protectedPath as sensitive} from './baseline.mjs';
+import {current} from './lifecycle.mjs';
+import {validWarning} from './budget.mjs';
 import {clean, home} from './dsh.mjs';
 import {parentView} from './parent.mjs';
 import {publicActivity} from './activity.mjs';
@@ -16,11 +20,10 @@ import {leadSnapshot, approvalHistory, sanitizeApprovals, waitingStages} from '.
 const exec = promisify(execFile);
 const port = Number(process.env.DISPATCHER_PORT || 47831);
 const root = join(home,'tasks');
-const assets = new Map(['panel.js','style.css','filter.mjs','approvals.mjs','font.css','inbox.woff2','splitter.mjs']
+const assets = new Map(['panel.js','overview.mjs','style.css','filter.mjs','approvals.mjs','font.css','inbox.woff2','splitter.mjs']
   .map(name=>['/'+name,name]));
 const types={js:'text/javascript',mjs:'text/javascript',html:'text/html',css:'text/css',woff2:'font/woff2'};
 const valid = id => /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id);
-const sensitive = /(?:^|[\\/])(?:\.env(?:\.|$)|\.git(?:[\\/]|$)|\.ssh|\.npmrc|\.netrc|id_rsa)|credential|password|secret|token|api[-_]?key|\.(?:pfx|p12|pem|key|keystore|sqlite|db|kdbx|jks)$/i;
 const field = s => clean(String(s || '')).replace(/[\u0000-\u001f]/g,' ').slice(0,180);
 const read = file => JSON.parse(readFileSync(file,'utf8'));
 function workspaceId(repo) {
@@ -50,7 +53,7 @@ function state(id, round) {
     } catch { /* A bad display override must not hide a task. */ }
   }
   if (job.status === 'running') {
-    try { process.kill(job.pid,0); } catch(e) { if (e.code==='ESRCH') job.status='interrupted'; }
+    current(job);
     job.cancelling=existsSync(join(dir,'cancel'));
   }
   return job;
@@ -86,7 +89,11 @@ function view(j, detail=false) {
     workspaceId:workspaceId(j.projectRoot||j.repo),project:projectName(j.projectRoot||j.repo),
     title:field(j.title||id),writable:!!j.base,workMode:j.base?(j.workMode==='direct'?'direct':'worktree'):'direct'};
   Object.assign(row,parentView(join(root,id)));
+  if(j.archived===true)row.archived=true;
   if (detail) {
+    if(['initial','continue','retry','rework'].includes(j.roundKind))row.roundKind=j.roundKind;
+    if(Array.isArray(j.warnings))row.warnings=j.warnings.filter(validWarning);
+    if(Array.isArray(j.audit?.flags))row.flags=j.audit.flags.filter(x=>/^[a-z_]{1,32}$/.test(x));
     const lead=leadSnapshot(j.lead);
     if(lead)row.lead=lead;
     if (['read-only','workspace-write'].includes(j.permission)) row.permission=j.permission;
@@ -100,7 +107,7 @@ function view(j, detail=false) {
     row.exitCode=j.exitCode;
     row.reason=field(j.reason);
     if (Number.isSafeInteger(j.reviewTokens) && j.reviewTokens>=0) row.reviewTokens=j.reviewTokens;
-    if (j.approvalVersion===2) row.approvalVersion=2;
+    if (j.approvalVersion===2||j.approvalVersion===3&&j.approval==='tiered') row.approvalVersion=j.approvalVersion;
     if (['sandbox','tiered','graded','supervised','strict'].includes(j.approval)) row.approval=j.approval;
     if (Number.isSafeInteger(j.historyVersion) && j.historyVersion>0) row.historyVersion=j.historyVersion;
     if (Array.isArray(j.approvals)) row.approvals=sanitizeApprovals(j.approvals);
@@ -128,6 +135,10 @@ function dialogue(job,id,round) {
     replyTruncated=Boolean(job.truncated)||entry.truncated;
   }
   const result={attempt,request,reply,requestTruncated,replyTruncated};
+  if(Array.isArray(job.reviewHistory))result.reviews=job.reviewHistory.filter(x=>x?.attempt===attempt&&
+    ['accept','revise'].includes(x.verdict)&&Number.isFinite(Date.parse(x.at))).map(x=>({
+      verdict:x.verdict,at:x.at,reason:sanitizeEntry(x.reason).text.slice(0,2000),evidence:sanitizeEntry(x.evidence).text.slice(0,2000)
+    }));
   // Read the committed prefix only: a running worker may already be appending
   // the next record. Never send the internal UUID or arbitrary JSON fields.
   if (Number.isSafeInteger(attempt) && attempt>0 && Number.isSafeInteger(job.historyVersion) && job.historyVersion>0) {
@@ -148,14 +159,55 @@ function dialogue(job,id,round) {
   }
   return result;
 }
+// Only cache public list summaries. Watch state replacements and local group metadata.
+const rowsCache=new Map();
+function stamp(path){
+  const st=lstatSync(path,{bigint:true,throwIfNoEntry:false});
+  return st?[st.ino,st.size,st.mtimeNs,st.ctimeNs].join('/'):'';
+}
 function list(){
   if (!existsSync(root)) return [];
-  const rows=[];
+  const rows=[],seen=new Set(),titles=stamp(join(home,'threads'));
   for(const item of readdirSync(root,{withFileTypes:true})) {
-    if(!item.isDirectory() || !valid(item.name)) continue;
-    try { rows.push(view(state(item.name))); } catch { /* A newly created run may not have published yet. */ }
+    const id=item.name;
+    if(!item.isDirectory() || !valid(id)) continue;
+    seen.add(id);
+    try {
+      const dir=join(root,id);
+      const key=[titles,stamp(dir),stamp(join(dir,'state.json'))].join('|');
+      const cache=rowsCache.get(id);
+      if(cache?.key===key){rows.push(cache.row);continue;}
+      const row=view(state(id));
+      if(typeof row.started!=='string')continue;
+      if(!['running','interrupted'].includes(row.status))rowsCache.set(id,{key,row});
+      else rowsCache.delete(id);
+      rows.push(row);
+    } catch { /* A newly created run may not have published yet. */ }
   }
+  for(const id of rowsCache.keys())if(!seen.has(id))rowsCache.delete(id);
   return rows.sort((a,b)=>b.started.localeCompare(a.started));
+}
+function overview(id){
+  const selected=view(state(id));
+  const group=selected.parentId?list().filter(j=>j.parentId===selected.parentId):[selected];
+  const rounds=[];
+  let missing=0;
+  for(const row of group){
+    const latest=state(row.id);
+    rounds.push(latest);
+    if(!Number.isSafeInteger(latest.attempt)||latest.attempt<=1)continue;
+    const older=readdirSync(join(root,row.id)).map(n=>/^round-([1-9]\d*)\.json$/.exec(n))
+      .filter(m=>m&&Number(m[1])<latest.attempt);
+    missing+=latest.attempt-1-older.length;
+    for(const match of older){
+      try{
+        const round=state(row.id,match[1]);
+        if(round.attempt!==Number(match[1]))throw Error('Round mismatch');
+        rounds.push(round);
+      }catch{missing++;}
+    }
+  }
+  return {...summarize(rounds),missing};
 }
 function mask(text){
   if (/-----BEGIN [^-]*PRIVATE KEY-----/.test(text)) return '已隐藏密钥材料';
@@ -178,10 +230,10 @@ async function changes(job) {
 
 // Only the dispatcher can generate a direct preview. HTTP never reads a
 // mutable project directory based on stored task metadata.
-export function directPreview(job,before){
-  return preview(job,job.repo,before);
+export function directPreview(job,before,baseline){
+  return preview(job,job.repo,before,baseline);
 }
-async function preview(job,cwd,before) {
+async function preview(job,cwd,before,baseline=[]) {
   if (!job.base || !/^[0-9a-f]{40,64}$/.test(job.base)) return [];
   if (relative(realpathSync(cwd),cwd)) throw Error('worktree unavailable');
   const env={...process.env};
@@ -195,12 +247,27 @@ async function preview(job,cwd,before) {
   const entries=[];
   let budget=50000;
   const files=before?job.files:[...new Set((tracked+extra).split('\0').filter(Boolean))];
+  const prior=new Map(baseline.map(({file,text})=>[file,text]));
+  const added=new Set(extra.split('\0'));
+  const eligible=files.slice(0,30).filter(f=>!before?.has(f)&&!added.has(f)&&!sensitive.test(f)&&
+    job.scope.some(s=>f===s||f.startsWith(s+'/'))&&!/[\r\n"\\]/.test(f));
+  const patches=new Map();
+  if(eligible.length){
+    try{
+      const raw=await git('-c','core.quotePath=false',...diff,'--src-prefix=a/','--dst-prefix=b/','-U2',job.base,'--',...eligible);
+      const headers=new Map(eligible.map(f=>['diff --git a/'+f+' b/'+f,f]));
+      for(const part of raw.split(/(?=^diff --git )/m)){
+        const name=headers.get(part.slice(0,part.indexOf('\n')));
+        if(name)patches.set(name,part);
+      }
+    }catch{ /* Fall back to per-file limits on oversized output. */ }
+  }
   for(const f of files.slice(0,30)){
     if (!budget) break;
     if (sensitive.test(f) || !job.scope.some(path=>f===path||f.startsWith(path+'/'))) {
       entries.push({file:'受保护或超出范围的文件',text:'不提供预览'}); continue;
     }
-    if(before?.has(f)){
+    if(before?.has(f)&&!prior.has(f)){
       entries.push({file:field(f),text:'本轮开始前已有改动，请在本机核对'}); continue;
     }
     const file=join(cwd,f);
@@ -212,12 +279,20 @@ async function preview(job,cwd,before) {
         if (!stat.isFile() || stat.nlink!==1 || path.startsWith('..') || isAbsolute(path) || stat.size>512000)
           throw Error('unsafe or large');
       }
-      if (extra.split('\0').includes(f)) {
+      if(prior.has(f)){
+        if(!existsSync(file))text=prior.get(f).split(/\r?\n/).map(line=>'-'+line).join('\n');
+        else {
+          const r=spawnSync('git',[...diff,'--no-index','-U2','--','-',f],{
+            cwd,env,windowsHide:true,timeout:4500,input:prior.get(f),encoding:'utf8'});
+          if(![0,1].includes(r.status))throw Error('diff unavailable');
+          text=r.stdout.slice(Math.max(0,r.stdout.indexOf('@@ ')));
+        }
+      }else if (added.has(f)) {
         const data=readFileSync(file,'utf8');
         if(data.includes('\0')) throw Error('binary');
         text=data.trimEnd().split(/\r?\n/).map(line=>'+'+line).join('\n');
       } else {
-        const patch=await git(...diff,'-U2',job.base,'--',f);
+        const patch=patches.get(f)??await git(...diff,'-U2',job.base,'--',f);
         text=patch.slice(patch.indexOf('@@ ')>=0?patch.indexOf('@@ '):0);
       }
       text=mask(text);
@@ -259,7 +334,7 @@ export function createDashboard() {
         const [,id,round]=dialogueRoute;
         return send(200,dialogue(state(id,round),id,round));
       }
-      const route=/^\/api\/tasks\/([A-Za-z0-9_-]+)(?:\/(diff|cancel|[1-9]\d{0,5}))?$/.exec(req.url);
+      const route=/^\/api\/tasks\/([A-Za-z0-9_-]+)(?:\/(diff|summary|cancel|[1-9]\d{0,5}))?$/.exec(req.url);
       if(!route)return send(404,{});
       const [,id,op]=route;
       if(op==='cancel' && req.method==='POST'){
@@ -270,6 +345,7 @@ export function createDashboard() {
         return send(202,{requested:true});
       }
       if(req.method!=='GET'||op==='cancel')return send(405,{});
+      if(op==='summary')return send(200,overview(id));
       if(op==='diff')return send(200,await changes(state(id)));
       return send(200,view(state(id,op),true));
     } catch { return send(404,{error:'unavailable'}); }

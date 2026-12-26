@@ -801,3 +801,32 @@ test('graded refuses changed arguments, invalid risk pairs, technical failures a
   }
   assertNoLeak(q);
 });
+
+test('v3 tiered auto-allows an explicitly approved one-shot full access without a lead event',t=>{
+  for(const permission of ['read-only','workspace-write'])for(const risk of ['low','medium']){
+    const q=fixture(t,{approvalVersion:3,permission});
+    const {id}=escalate(q,{target:'danger-full-access',risk});
+    assert.deepEqual(q.sent,[{type:'decision',id,allow:true}]);
+    assert.deepEqual(q.cli(),[]);
+    assert.equal(q.job.approvals[0].by,'auto');
+    assert.equal(q.job.approvals[0].outcome,'allowed');
+    assert.ok(q.raw(verdictMessage(id)).thrown);
+  }
+});
+test('v3 tiered retains denials, hard stops, parameter binding and escalation for medium deny',t=>{
+  const target='danger-full-access';
+  for(const spec of [{risk:'high',decision:'deny'},{hard:true},{risk:'invalid'},{verdict:{action:escalationAction({target,content:'changed'})}}]){
+    const q=fixture(t,{approvalVersion:3});
+    escalate(q,{target,...spec});
+    assert.equal(q.sent[0].allow,false);
+    assert.deepEqual(q.cli(),[]);
+  }
+  const q=fixture(t,{approvalVersion:3});
+  const {id}=escalate(q,{target,risk:'medium',decision:'deny'});
+  assert.equal(q.cli()[0].stage,'lead');
+  q.expire(123);
+  q.cli(id,'deny');
+  q.poll();
+  assert.equal(q.job.approvalWaitMs,123);
+  assert.equal(q.sent[0].allow,false);
+});

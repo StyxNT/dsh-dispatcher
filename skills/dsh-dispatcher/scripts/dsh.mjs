@@ -6,6 +6,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { createApprovals, usesNative } from './approvals.mjs';
 import { sanitizeEntry } from './dialogue.mjs';
+import {compatible,currentVersion,desktopVersions} from './compat.mjs';
+import {monitor} from './budget.mjs';
 import { createTracker } from './events.mjs';
 
 export const home = process.env.DISPATCHER_HOME || (process.platform === 'win32'
@@ -57,7 +59,8 @@ export function doctor(rt) {
   }
   return { source: rt.source, version, headless: true,
     defaultApproval: defaultApproval(rt),
-    pinnedReviewVersion: '0.3.0-rc.4' };
+    pinnedReviewVersion: currentVersion,supportedReviewVersions:desktopVersions,
+    reviewCompatible:rt.source==='desktop'&&compatible(version) };
 }
 
 export function clean(text) {
@@ -69,9 +72,11 @@ export function clean(text) {
 // Keep the worker's local transcript separate from status and tool metadata.
 export async function execute(rt, job, prompt, publish, cancelled, activity) {
   const track = createTracker(job);
+  job.warnings=[];
+  const checkBudget=monitor(job);
   const native=usesNative(job);
   const review=job.approval!=='strict';
-  if((job.approvalVersion!==undefined && job.approvalVersion!==2) ||
+  if((job.approvalVersion!==undefined && job.approvalVersion!==2 && !(job.approvalVersion===3&&job.approval==='tiered')) ||
      (job.approval==='graded' && job.approvalVersion!==2) ||
      !['sandbox','tiered','graded','supervised','strict'].includes(job.approval) ||
      job.permission!==(job.base?'workspace-write':'read-only'))throw Error('Invalid dispatcher permissions');
@@ -140,6 +145,10 @@ export async function execute(rt, job, prompt, publish, cancelled, activity) {
   }
   const timer = setInterval(() => {
     if (cancelled()) return interrupt();
+    if(!stop && checkBudget()){
+      try { publish(); }
+      catch { fault='Unable to persist task progress'; return abort('failed'); }
+    }
     if (review && !stop) {
       try { broker.poll(); } catch { failReview(); }
     }
@@ -163,7 +172,8 @@ export async function execute(rt, job, prompt, publish, cancelled, activity) {
       }
       if (opened && !fault) activity?.(event,job.tools);
       if (event.type === 'tool_call') job.tools++;
-      if (track(event) || event.type === 'tool_call') publish();
+      const changed=track(event);
+      if (checkBudget(event) || changed || event.type === 'tool_call') publish();
       if (event.type === 'error') fault = clean(String(event.message || event.error?.message || 'DSH error')).slice(0,360);
       if (event.type === 'final') final = event;
     }
@@ -175,7 +185,10 @@ export async function execute(rt, job, prompt, publish, cancelled, activity) {
     if (stop || fault || job.exitCode !== 0 || !opened || final?.sessionId !== job.session ||
         job.reason !== 'completed' || typeof final?.text !== 'string' || !final.text.trim()) {
       job.status = stop || 'failed';
-      job.error = fault || diagnostic || (job.reason || 'missing valid final event');
+      job.errorCode=stop==='timeout'?'TIMEOUT':stop==='cancelled'?'CANCELLED':
+        fault?'PROTOCOL_ERROR':job.exitCode!==0?'PROCESS_EXIT':'INVALID_REPORT';
+      job.error = fault || diagnostic || stop || (job.exitCode!==0?'Worker exit code '+job.exitCode:
+        job.reason && job.reason!=='completed'?job.reason:'missing valid final event');
       return;
     }
     job.status = 'reported';

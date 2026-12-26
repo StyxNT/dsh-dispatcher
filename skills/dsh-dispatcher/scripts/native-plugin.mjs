@@ -7,6 +7,7 @@ import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {join,relative} from 'node:path';
 
+import {compatible} from './compat.mjs';
 export const name='dispatcher-native';
 export const inject=['permissionPresets','approval','tools','workingDirectory','llm','sessions'];
 const modes=['read-only','workspace-write'];
@@ -81,7 +82,7 @@ export async function apply(ctx){
   const base=join(process.resourcesPath,'app.asar','dsh','node_modules','@deepseek-ai');
   for(const pkg of ['dsh-user-approval','dsh-sandbox','dsh-tools']){
     const meta=JSON.parse(readFileSync(join(base,pkg,'package.json'),'utf8'));
-    if(meta.version!=='0.3.0-rc.4')throw Error('Unsupported native approval integration');
+    if(!compatible(meta.version))throw Error('Unsupported native approval integration');
   }
   const waiting=new Map();
   process.on('message',m=>{

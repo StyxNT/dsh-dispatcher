@@ -4,9 +4,9 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync, unlinkSync } f
 import { sanitizeText } from './dialogue.mjs';
 
 // Unversioned jobs retain their original execution contract, including on resume.
+import {supportsNative} from './compat.mjs';
 export function usesNative(job) {
-  return job.approval==='sandbox' || (job.approvalVersion===2 &&
-    ['tiered','graded','supervised'].includes(job.approval));
+  return supportsNative(job.approval,job.approvalVersion);
 }
 
 const nativeTools=new Set(['write','edit','apply_patch','pwsh','bash']);
@@ -83,7 +83,7 @@ export function createApprovals({dir,job,publish,send,cancelled,now=Date.now,det
   const graded = modelBridge && job.approval==='graded';
   const seen = new Set(job.approvals.map(row=>row.id));
   const live = new Map();
-  let failed=false;
+  let failed=false,waitingSince=null;
   const stamp = () => new Date(now()).toISOString();
   // The short status list is a cache. Preserve every transition separately per
   // round before publishing state or letting the suspended call proceed.
@@ -98,6 +98,10 @@ export function createApprovals({dir,job,publish,send,cancelled,now=Date.now,det
   function close(row,outcome,by,reply=true,event=outcome) {
     if(outcome==='error')failed=true;
     live.delete(row.id);
+    if(waitingSince!==null && ![...live.values()].some(c=>c.until!==undefined)){
+      job.approvalWaitMs=(job.approvalWaitMs||0)+Math.max(0,now()-waitingSince);
+      waitingSince=null;
+    }
     if (row.stage !== 'auto') {
       remove(pendingFile(dir,row.id));
       remove(replyFile(dir,row.id,row.stage));
@@ -172,7 +176,11 @@ export function createApprovals({dir,job,publish,send,cancelled,now=Date.now,det
       if (call.action!==undefined ? call.action!==m.action : JSON.parse(m.action).sandbox_permissions!=null)
         return close(row,'rejected','system',true,'blocked');
     }
-    if (!m.hard && (job.approval==='tiered'||graded) && m.decision==='allow' && row.target!=='danger-full-access')
+    // The v3 tiered policy covers one validated native invocation, including full access.
+    // Never upgrade existing sessions on resume. A hard stop always wins.
+    const fullAuto=job.approval==='tiered' && job.approvalVersion===3;
+    if (!m.hard && (job.approval==='tiered'||graded) && m.decision==='allow' &&
+        (row.target!=='danger-full-access'||fullAuto))
       return close(row,'allowed','auto',true,'auto_allow');
     row.updated=stamp();
     record(row,m.decision==='allow'?'auto_allow':'auto_ask');
@@ -189,6 +197,7 @@ export function createApprovals({dir,job,publish,send,cancelled,now=Date.now,det
         return close(row,'rejected','system',true,'blocked');
       row.target=args.sandbox_permissions;
     }
+    waitingSince??=now();
     call.until = Math.min(now()+1000*(job.approvalTimeout??300), Date.parse(job.started)+job.timeout*1000);
     const expires = new Date(call.until).toISOString();
     call.snapshot = JSON.stringify({action:m.action,...(native?{native:true}:{risk:m.risk}),expires});

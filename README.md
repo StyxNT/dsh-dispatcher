@@ -20,6 +20,12 @@ node skills/dsh-dispatcher/scripts/dispatch.mjs dashboard
 
 新建主代理会话，输入 `使用 dsh-dispatcher Skill 调查这个项目的测试入口，只读，不修改文件`。需要与其他 Skill 自动协作时，将 [默认规则](skills/dsh-dispatcher/references/auto.md) 加到获准项目的 AGENTS.md 或主代理的全局指令。规则由模型遵循，无法强制拦截每次编辑。
 
+## 日常协作
+
+Auto 下主代理直接完成简单查询和局部小改，跨模块调查、实现和测试交给 DSH。写任务用 `plan` 预检，范围内已有改动需[检查基线](skills/dsh-dispatcher/references/recovery.md)。用 `status --current --brief` 看当前会话待办。每轮报告需要按轮次验收，例如 `review ID accept --attempt 1`。通过后继续新行为，返工先记录 revise。可选 `budget`、`dependsOn`、`requiredChecks` 见 [CLI 手册](skills/dsh-dispatcher/references/cli.md)。
+
+面板总览按宿主会话汇总跨轮耗时、验收、缓存和角色用量。支持归档筛选、受控清理和仅留元数据，详见[监控与留存](skills/dsh-dispatcher/references/monitoring.md)。升级后需重启本机面板并刷新浏览器。
+
 ## 开发目录
 
 默认在已有提交的 Git 仓库根目录直接开发，保留未提交的工作。派工前核对已有改动，执行时避免同时编辑同一目录。取消或失败不会自动回滚。
@@ -38,7 +44,7 @@ node skills/dsh-dispatcher/scripts/dispatch.mjs dashboard
 
 ## 三级权限审批
 
-DSH Desktop 0.3.0-rc.4 新任务默认使用 `tiered`。沙箱内读写不调用审查模型。仅当 DSH 提交单次提权申请时，才由 DSH 模型审查。只读升工作区写入可按低、中风险允许建议自动放行。未放行的中风险和单次完全访问需主代理复核，高风险或审查异常直接拦截。
+DSH Desktop 0.3.0-rc.4 和 rc.5 的新写任务默认使用 `tiered` 第 3 版。沙箱内操作无需额外审查。提权时，低、中风险且 AI 明确允许的操作直接获得一次授权，含单次完全访问。中风险未放行交主代理，高风险、审查异常或参数变化直接拦截。旧任务保留原策略。只读默认 `strict`，显式改选 tiered 将允许单次提权。
 
 `graded` 对每个受支持的工具调用做模型审查。低、中风险明确允许时自动放行，低、中风险的单次完全访问和未放行的中风险交主代理复核，高风险直接拒绝。`supervised` 要求主代理逐项确认可审调用，高风险直接拦截。模型异常或无效申请不放行。`strict` 关闭模型审查且禁止提权（独立 CLI 默认）。
 

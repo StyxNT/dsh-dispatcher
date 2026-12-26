@@ -267,7 +267,9 @@ test('approvalModeLabel and approvalModeTitle map known modes per approval versi
   assert.match(approvalModeTitle('strict', 2), /无 DSH AI/);
   assert.match(approvalModeTitle('strict', 2), /禁止提权/);
   assert.match(approvalModeTitle('strict', 2), /不转交/);
-  assert.match(approvalModeTitle('tiered', 2), /默认/);
+  assert.doesNotMatch(approvalModeTitle('tiered', 2), /默认/);
+  assert.match(approvalModeTitle('tiered', 3), /第 3 版.*桌面写任务默认/);
+  assert.match(approvalModeTitle('tiered', 3), /原生 ask/);
   assert.match(approvalModeTitle('tiered', 2), /原生 ask/);
   assert.match(approvalModeTitle('tiered', 2), /仅原生提权请求触发 DSH AI 审查/);
   assert.match(approvalModeTitle('tiered', 2), /普通工具不审/);
@@ -406,13 +408,20 @@ test('approvalBadges renders compact DSH sandbox and scheduler policy badges by 
   assert.equal(tiered.permission.text, 'DSH 沙箱 · 工作区内修改 · 提权需申请');
   assert.equal(tiered.policy.text, '审批规则 · tiered（分级审批）');
   assert.equal(tiered.review.text, 'DSH 自动审查 · 仅提权');
-  assert.match(tiered.policy.title, /分级审批，默认/);
+  assert.match(tiered.policy.title, /分级审批，第 2 版/);
   assert.match(tiered.policy.title, /仅原生提权请求触发 DSH AI/);
   assert.match(tiered.policy.title, /普通工具不审/);
   assert.match(tiered.policy.title, /单次授权/);
   assert.match(tiered.policy.title, /完全访问及未放行的中风险交主代理/);
   assert.match(tiered.policy.title, /高风险或异常拦截/);
   assert.doesNotMatch(JSON.stringify(tiered), /旧版/);
+
+  const current = approvalBadges('tiered', 'workspace-write', 3);
+  assert.equal(current.permission.text, tiered.permission.text);
+  assert.equal(current.review.text, tiered.review.text);
+  assert.match(current.policy.title, /单次放行，含完全访问/);
+  assert.match(current.policy.title, /未放行的中风险交主代理/);
+  assert.doesNotMatch(JSON.stringify(current), /完全访问及未放行|旧版/);
 
   const graded = approvalBadges('graded', 'workspace-write', 2);
   assert.equal(graded.policy.text, '审批规则 · graded（逐次分级）');

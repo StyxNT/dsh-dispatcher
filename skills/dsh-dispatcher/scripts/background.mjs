@@ -25,7 +25,7 @@ export function launch(op,id,text) {
     child.once('exit',()=>finish(Error('Worker exited before startup. Check status.')));
     child.once('disconnect',()=>finish(Error('Startup channel closed. Check status.')));
     child.once('message',message=>{
-      if(message?.error)return finish(Error(message.error));
+      if(message?.error)return finish(Object.assign(Error(message.error),{errorCode:message.errorCode,nextAction:message.nextAction}));
       if(message?.id!==id || message.pid!==child.pid || message.status!=='running')
         return finish(Error('Invalid startup receipt'));
       finish(null,message);

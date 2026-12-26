@@ -21,7 +21,7 @@
 <main class="wrap">
   <div class="toolbar">
     <nav id="filters" aria-label="按状态筛选"></nav>
-    <div class="live" title="仅本机可见，约每秒刷新"><span id="connection" role="status">正在连接</span><span id="updated"></span><button id="refresh" title="立即刷新" aria-label="立即刷新"></button></div>
+    <div class="live" title="仅本机可见，运行时约每秒刷新，空闲时降频"><label class="archivedFilter" title="包含已归档任务"><input type="checkbox" id="includeArchived">含归档</label><span id="connection" role="status">正在连接</span><span id="updated"></span><button id="refresh" title="立即刷新" aria-label="立即刷新"></button></div>
   </div>
   <div class="layout">
     <aside id="queue">
@@ -36,7 +36,7 @@
         <div class="pad">
           <div class="title">
             <h2 id="name"></h2><span id="badge"></span>
-            <div class="controls"><select id="round" aria-label="任务轮次" hidden></select><button id="stop" hidden>停止任务</button></div>
+            <div class="controls"><button class="ts-button" id="overview" aria-haspopup="dialog">主任务总览</button><select id="round" aria-label="任务轮次" hidden></select><button id="stop" hidden>停止任务</button></div>
           </div>
           <div class="line"><span id="project"></span><button id="parentLink" hidden></button><span id="meta"></span></div>
           <div id="summary"></div>
@@ -55,6 +55,10 @@
     </section>
   </div>
 </main>
+<dialog id="groupInfo" aria-labelledby="groupTitle">
+  <form method="dialog"><h2 id="groupTitle">主任务总览</h2><button>关闭</button></form>
+  <div id="groupBody" aria-live="polite"></div>
+</dialog>
 <dialog id="usageInfo" aria-labelledby="usageTitle">
   <form method="dialog"><h2 id="usageTitle">本轮用量</h2><button>关闭</button></form>
   <dl id="usageData"></dl>

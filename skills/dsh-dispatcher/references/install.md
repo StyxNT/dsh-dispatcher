@@ -30,7 +30,7 @@ foreach ($item in 'SKILL.md','scripts/dispatch.mjs','scripts/flash-max.yml','ref
 
 ## 2. 选择一个运行时
 
-优先使用已安装的 Windows DSH Desktop 0.3.0-rc.4。通过快捷方式目标或正在运行的应用确认主程序绝对路径，检查相邻的 resources/app.asar。不要猜路径或运行来源不明的文件。以下命令在新 PowerShell 会话运行，将占位符换成实际路径。
+支持 Windows DSH Desktop 0.3.0-rc.4 和 0.3.0-rc.5。通过快捷方式目标或正在运行的应用确认主程序绝对路径，检查相邻的 resources/app.asar。不要猜路径或运行来源不明的文件。以下命令在新 PowerShell 会话运行，将占位符换成实际路径。
 
 ```powershell
 $exe = (Resolve-Path -LiteralPath '<DSH 桌面主程序绝对路径>').Path
@@ -40,7 +40,7 @@ node $cli doctor
 if ($LASTEXITCODE) { throw 'DSH probe failed' }
 ```
 
-确认返回 source 为 desktop、headless 为 true、defaultApproval 为 tiered。version 应与 pinnedReviewVersion 一致，否则不能认为原生审批可用。不要自行降级、替换模型或更改权限。要让新会话也能找到桌面端，可在用户授权范围内保存路径。
+确认返回 source 为 desktop、headless 为 true、defaultApproval 为 tiered。reviewCompatible 应为 true，version 应在 supportedReviewVersions 内，否则不能认为原生审批可用。不要自行降级、替换模型或更改权限。要让新会话也能找到桌面端，可在用户授权范围内保存路径。
 
 ```powershell
 $state = $env:DISPATCHER_HOME ?? (Join-Path $HOME 'AppData/Local/dsh-dispatcher')
@@ -87,7 +87,7 @@ $j = node $cli result $id | ConvertFrom-Json
 if ($j.status -ne 'reported' -or $j.answer -cnotmatch "(?<![0-9a-fA-F])$code(?![0-9a-fA-F])" -or $j.tools -ne 1) { throw 'Inspect task before acceptance' }
 ```
 
-检查时间线只有指定读取且无异常审批，再执行 `node $cli review $id accept`。若收到意外提权请求，不批准，按 [审批操作](cli.md#三级权限审批) 处理。宿主不保留后台进程时先核对原任务状态和残留进程。中断任务不能直接续派，确认无重复执行风险后使用新 ID 和前台 run。
+检查时间线只有指定读取且无异常审批，再执行 `node $cli review $id accept --attempt $j.attempt`。若收到意外提权请求，不批准，按 [审批操作](cli.md#三级权限审批) 处理。宿主不保留后台进程时先核对原任务状态和残留进程。中断任务不能直接续派，确认无重复执行风险后使用新 ID 和前台 run。
 
 若出现 MISSING_CREDENTIAL，桌面登录可能尚未在 Headless 启用。在已验证的桌面版本中，先确认用户同意复用账号，这会影响其他 Headless 任务和额度。备份已有的 `~/.dsh/profiles/headless/cordis.patch.yml`，仅合并以下三个插件开关，保留其他设置，避免重复 ID。没有对应插件或结构不符时停止修改并报告。不要读取凭证文件或打印完整配置。
 

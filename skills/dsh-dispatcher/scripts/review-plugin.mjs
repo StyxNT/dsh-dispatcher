@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import {compatible} from './compat.mjs';
 export const name = 'dispatcher-review';
 export const inject = ['llm','permissionPresets','tools','workingDirectory','approval','sessions'];
 
@@ -13,7 +14,7 @@ export async function reviewer(ctx) {
   const base = join(process.resourcesPath,'app.asar','dsh','node_modules','@deepseek-ai');
   const pkg = 'dsh-experimental-auto-review';
   const meta = JSON.parse(readFileSync(join(base,pkg,'package.json'),'utf8'));
-  if (meta.version !== '0.3.0-rc.4') throw Error('Unsupported DSH review integration');
+  if (!compatible(meta.version)) throw Error('Unsupported DSH review integration');
   const load = mod => import(pathToFileURL(join(base,mod,'lib','index.js')).href);
   const auto = await load(pkg);
   const { BlockAssembler } = await load('dsh-llm');

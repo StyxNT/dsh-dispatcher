@@ -62,7 +62,7 @@ if(native && process.env.DISPATCH_BRIDGE==='sandbox'){
     process.send({type:'start',id:request,tool:'read'});
     process.send({type:'verdict',id:request,risk:'low',decision:'allow',tokens:300,hard:false});
   }else{
-    const target='workspace-write';
+    const target=prompt.includes('full-test')?'danger-full-access':'workspace-write';
     const action=JSON.stringify({file_path:'mock.txt',sandbox_permissions:target,justification:'test write'});
     process.send({type:'start',id:request,tool:'write',target,action});
     const manual=prompt.includes('manual');

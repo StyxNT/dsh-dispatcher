@@ -5,9 +5,8 @@
 ```powershell
 $skill = Join-Path $HOME '.agents/skills/dsh-dispatcher' # 示例路径，按实际 Skill 目录替换
 $cli = Join-Path $skill 'scripts/dispatch.mjs'
-node $cli doctor
 $id = 'task-' + [guid]::NewGuid().ToString('N')
-@{
+$spec = @{
   workspace = (Get-Location).Path
   role = 'implement'
   # workMode = 'worktree'  # 需要独立工作树时取消注释
@@ -16,15 +15,28 @@ $id = 'task-' + [guid]::NewGuid().ToString('N')
   scope = @('src/total.mjs','test/total.test.mjs')
   timeout = 1200
   task = '只处理 total([]) 返回 0。先写一条测试并验证预期失败，再做最小实现。运行 node --test test/total.test.mjs，汇报红绿两次退出码和断言。'
-} | ConvertTo-Json | node $cli start $id
+  requiredChecks = @('node --test test/total.test.mjs')
+  budget = @{ warnTokens = 500000; warnTools = 50; maxElapsed = 900; repeat = 5 }
+}
+$json = $spec | ConvertTo-Json -Depth 8
+$plan = $json | node $cli plan | ConvertFrom-Json
+if ($LASTEXITCODE -or !$plan.ready) { throw 'Review preflight before dispatch' }
+$json | node $cli start $id
 ```
+
+[基线与故障恢复](recovery.md)说明 overlap、baseline、saveBaseline 的使用。可选字段 `dependsOn` 为任务 ID 数组，未验收的依赖会阻止启动。集成仍由主代理确认。预算字段均可省略，分别按 Token、工具次数、已用秒数、连续相同参数的工具调用次数给出每轮一次的 `budget_warning`，repeat 最少 2。预算不会自动取消，timeout 仍为硬超时。
+
+报告默认要求 JSON，按角色检查依据、审查发现、实际文件与命令退出码。`requiredChecks` 供实现和测试任务声明公开无敏感信息的验证命令，检查逐字匹配且退出码为零的报告项。同一命令先红后绿时，最后一次同名命令退出码为 0 才算报告通过，仍标记非零记录供主代理核对预期失败。续派沿用 requiredChecks，如需更换则新建任务。独立工作树的变更列表相对初始 HEAD 累计。报告缺口见 `audit.flags`，自由文本仍保留。禁止直接运行返回的命令。
 
 `start ID` 等价于 `run ID --background`。启动成功后返回 `id`、`attempt`、`pid`、`status`、`approval`、`permission`、`workMode`、`started`。此时仍需观察运行结果。每个并行任务分别提交，使用不同 ID。省略后台选项的 `run` 和 `resume` 会在前台等到本轮结束。
 
 ```powershell
-node $cli status
-node $cli status $id
-node $cli result $id
+node $cli status --current --brief
+node $cli status $id --brief
+$j = node $cli result $id | ConvertFrom-Json
+# 仅在独立验收确认需要返工后
+@{reason='断言失败'; evidence='已核验实际输出'} | ConvertTo-Json | node $cli review $id revise --attempt $j.attempt --evidence
+if ($LASTEXITCODE) { throw 'Check review' }
 '仅修复已确认的失败断言，并复跑相同命令。' | node $cli resume $id --background
 # 如需取消仍在运行的任务
 node $cli cancel $id
@@ -46,9 +58,11 @@ node $cli cancel $id
 - 其他宿主可在启动器环境设置稳定的 `DISPATCHER_THREAD_ID` 和 `DISPATCHER_THREAD_TITLE`，优先于自动识别。只使用可在本机看板公开的标题。原始线程标识不传入 DSH，任务目录的 `thread.json` 只保存分组摘要。标题保存在本机状态目录的 `threads` 下。
 - 无宿主标识时可以为整个会话生成一次 `parent` 对象，例如 `@{ id = 'lead-' + [guid]::NewGuid().ToString('N'); title = '当前宿主任务标题' }`。所有派工复用它。ID 为 1–64 位英文字母、数字、连字符或下划线，以字母或数字开头。公开标题不得超过 70 个字符。无任何分组信息的历史任务显示在“未分组”。
 - 从宿主会话的原始派工记录核实子任务 ID 后，在当前会话运行 `node $cli bind child-a child-b`，可以补录归属。没有宿主标识时命令会失败。操作保留旧的 `parent.json`，优先使用宿主归属，重复绑定同一会话不会覆盖其他会话。旧命令 `$parent | ConvertTo-Json | node $cli group $existingTaskId` 只能添加缺失的手工标签。
-- 工作区和主任务可组合筛选。点击详情的主任务标题或打开 `#子任务ID/dialogue/group` 会显示该会话跨全部工作区的派工。分组只影响展示。`events`、`wait`、审批和取消仍然以显式子任务 ID 为准。
+- 工作区和主任务可组合筛选。点击详情的主任务标题或打开 `#子任务ID/dialogue/group` 会显示该会话跨全部工作区的派工。手工 parent 只影响展示。自动绑定的宿主线程可使用 --current，裁决与取消仍需显式任务 ID。
 
 ## 统一事件等待
+
+有宿主线程时可用 `node $cli events --current`、`node $cli wait --current --timeout 60`、`node $cli pending --current`。规则见[当前待办](monitoring.md#当前待办)。没有宿主标识或只跟踪部分任务时按 ID 查询。
 
 单任务用 `node $cli events $id` 或 `node $cli wait $id --timeout 60`。并行时用 `--any` 显式传入本轮管理的 1–64 个不同任务 ID。下面假定两个任务已经启动，示例中的每次查询都应先处理上一次返回的整批事件。
 
@@ -64,7 +78,7 @@ $batch = node $cli wait --any @ids --timeout 60 --cursor $batch.cursor | Convert
 $batch.events
 ```
 
-- 检查退出码。命令失败时保留旧游标并查明原因。成功时 `active` 是仍在运行的 ID。若 `reason=events`，按数组顺序处理。每条有 `task`、`attempt` 和 `type`。
+- 检查退出码。命令失败时保留旧游标并查明原因。成功时 `active` 是仍在运行的 ID。若 `reason=events`，先按临期顺序处理审批，再按返回顺序处理终态和提醒。每条有 `task`、`attempt` 和 `type`。
 - `approval_required` 附阶段、请求 UUID、风险和过期时间。先用 `pending` 确认当前参数。转交用户后同一请求会再次通知。保存未决事项，等待用户实际答复。
 - `completed` 表示 `reported`，用 `result` 获取报告并独立复验。`failed`、`timeout`、`cancelled`、`interrupted` 用 `status` 诊断。同一 ID 续派时轮次递增。
 - `idle` 表示立即检查暂无新事件。`wait_timeout` 表示本次等待到期，任务照常运行。只有 `wait` 接受 `--timeout`，单位为整秒，默认 60，范围 0–3600，0 仅检查一次。`settled` 表示没有运行中任务和新事件。不要反复等待已结束的组。
@@ -76,14 +90,14 @@ $batch.events
 
 | `approval` | DSH 原生策略 | 额外模型审查 | 主代理参与方式 |
 | --- | --- | --- | --- |
-| `tiered`，桌面默认 | `ask` | 仅原生提权 | 只读升工作区写入且低、中风险明确允许时自动放行。未放行的中风险和单次完全访问交主代理 |
-| `strict`，独立 CLI 默认 | `never` | 无 | 禁止提权，不转交 |
+| `tiered`，桌面写任务默认 | `ask` | 仅原生提权 | 新任务低、中风险且明确允许时单次放行，含完全访问。未放行的中风险交主代理 |
+| `strict`，只读和独立 CLI 默认 | `never` | 无 | 禁止提权，不转交 |
 | `graded` | `ask` | 每次受支持的实际调用，含提权 | 低、中风险允许时自动放行。未放行的中风险和低、中风险的完全访问申请交主代理 |
 | `supervised` | `ask` | 每次受支持的实际调用，含提权 | 逐次复核可审的低、中风险调用 |
 
-四种模式均保留受限沙箱。`tiered`、`graded` 和 `supervised` 均直接拒绝高风险，不进入 `pending`，也不能通过 `decide` 覆盖。审查失败和无效请求均拦截。主代理可将无法决定的申请转交用户。普通沙箱拒绝不会自动转成提权申请。独立 CLI 缺少桌面审批插件，显式指定不支持的模式会失败。适配器针对 Desktop 0.3.0-rc.4，插件握手失败不发送任务。
+四种模式均保留受限沙箱。`tiered`、`graded` 和 `supervised` 均直接拒绝高风险，不进入 `pending`，也不能通过 `decide` 覆盖。审查失败和无效请求均拦截。主代理可将无法决定的申请转交用户。普通沙箱拒绝不会自动转成提权申请。独立 CLI 缺少桌面审批插件，显式指定不支持的模式会失败。适配器支持 Desktop 0.3.0-rc.4 与 rc.5，插件握手失败不发送任务。
 
-新任务由调度器写入 `approvalVersion: 2`，无需传入此字段。续派保留原版本、模式、权限和审批时限。需要切换策略时新建任务。
+新 tiered 任务由调度器写入 `approvalVersion: 3`。其他模式仍写入版本 2。第 2 版 tiered 的完全访问仍需主代理复核，无需传入此字段。续派保留原版本、模式、权限和审批时限。需要切换策略时新建任务。
 
 以下示例展示字段格式。宿主信息须按实际配置填写，可以只提供已知项。没有可靠值时省略。
 
@@ -92,7 +106,7 @@ $batch.events
   workspace = (Get-Location).Path
   role = 'test'
   permission = 'read-only'
-  approval = 'tiered'
+  approval = 'strict'
   approvalTimeout = 300
   lead = @{ agent = 'codex'; sandbox = 'workspace-write'; policy = 'on-request'; reviewer = 'auto_review' }
   task = '仅查看测试入口和配置，列出测试命令，不修改文件。'
@@ -127,15 +141,15 @@ $batch.events
 - 拖动分隔条可调节列表宽度，双击恢复默认。聚焦分隔条后，可用左右方向键微调，Home 和 End 跳到两端。浏览器记住所选工作区和列表宽度。窄屏下使用任务下拉框。点击“专注阅读”可隐藏列表、顶部工具栏和摘要，按 Esc 或点击“退出专注”恢复。
 - 下拉框列出已有派工的工作区和各自的总任务数。状态计数跟随工作区和搜索词，任务列表再按状态筛选。“需关注”包括返工、失败、停止、中断和超时。手机用“当前任务”下拉框切换详情。
 - 默认以原始派工的 `workspace` 归组，不使用 DSH 创建的临时工作树。针对项目下的子仓库或隔离副本，可在 `run` 输入中传入可选的 `projectRoot`，指向所属主代理项目现有目录的绝对路径。此值仅记录在本机任务目录的 `project.json`，不加入派工提示，也不会扩大权限。没有该字段的历史任务按原目录显示。面板使用文件夹名和目录标识，同名目录显示短标识。这里不读取主代理的项目列表或自定义显示名称。
-- 面板约每秒读取状态，可搜索任务、切换轮次和加速回放。每轮保留最近 160 次工具操作、返回状态、可安全识别的命令和数字摘要。未上报的 Token 显示为破折号，已知步用量不等于最终账单。工具返回与命令成功分开判断。旧版任务没有可回放的工具明细。
+- 面板运行时约每秒刷新，空闲时约 6 秒、后台标签约 30 秒刷新。点击总览查看跨轮统计，详见[监控与留存](monitoring.md)，可搜索任务、切换轮次和加速回放。每轮保留最近 160 次工具操作、返回状态、可安全识别的命令和数字摘要。未上报的 Token 显示为破折号，已知步用量不等于最终账单。工具返回与命令成功分开判断。旧版任务没有可回放的工具明细。
 - 点击详情顶部的 Token 查看本轮明细。生成速度估算为有计时的输出 Token 总数除以对应步骤总秒数，按步骤启动至首个已提交的内容或工具调用计时，包含请求等待，排除工具运行时间。缓存命中率仅统计上报缓存读取量的步骤，分母是这些步骤的普通输入、缓存读取和缓存写入之和。
 - 上下文按最近完整步骤的输入与输出之和估算，Flash 预设按 DSH 默认窗口 1,048,576 Token 计算百分比。重试、压缩、工具结果及服务端窗口调整会影响实际占用。续派重新累计用量，沿用会话的历史内容仍计入输入。旧记录没有分项时显示破折号。
-- 代码变更页在直接模式下显示本轮结束时保存在本机的脱敏预览（`DISPATCHER_ACTIVITY=off` 时不保存），已有改动的文件只提示本机核对。独立工作树显示相对初始基线的当前改动，含范围内未跟踪的文本文件。最多预览 30 项、单文件 15000 字符、总计 50000 字符。敏感文件、越界路径和部分敏感行隐藏，仍需在本机复核完整 diff。页面仅开放最新轮次预览。
+- 代码变更页在直接模式下显示本轮结束时保存在本机的脱敏预览（`DISPATCHER_ACTIVITY=off` 时不保存），已有改动的文件默认提示本机核对，显式保存基线后可显示相对预览。独立工作树显示相对初始基线的当前改动，含范围内未跟踪的文本文件。最多预览 30 项、单文件 15000 字符、总计 50000 字符。敏感文件、越界路径和部分敏感行隐藏，仍需在本机复核完整 diff。页面仅开放最新轮次预览。
 - “派工对话”按轮次展示主代理的任务正文或续派反馈、DSH 的最终回复和本地验收记录。附加 `#任务ID/dialogue` 可直达最新一轮对话。指令与报告之间的执行过程在运行时默认展开，结束后自动收起。点击标题可回看，手动选择的开合状态在同一阶段刷新时保留。过程包含按顺序排列的工具摘要、DSH 上报的 `thinking` 块（点击展开）和工具调用前的 `text` 进度。按已提交的事件更新，未上报的内容无法展示。通过轮次选择器查阅以前的交互。缺失的内容会明确标注。验收状态由主代理在本机登记。
 - 调度器保存每轮脱敏请求副本 `tasks/<id>/request-N.json`。回复取自本轮任务报告。面板按需加载对话，每条最多展示 32000 个字符。不会加载主代理的完整对话、系统提示、内部推理或原始工具流。旧记录可能只有回复或工具摘要。
 - 过程正文单独保存在本机 `tasks/<id>/activity-N.json`，不进入 CLI 状态、结果或下一轮派工提示。每轮最多保留最近 160 段、合计 96000 字符，每段最多 8000 字符。脱敏可能遗漏业务信息。派工或续派前设置环境变量 `DISPATCHER_ACTIVITY=off` 可禁用本轮过程正文记录，工具摘要、任务正文、最终报告和 DSH 自身会话不受影响。
 - 可选的 `title` 是 1 到 70 字的展示名称。请勿在标题、派工和反馈中写入凭证或个人信息。对话、工具摘要与 Diff 的自动脱敏有局限，本机其他进程可访问端口，勿转发或共享屏幕中的敏感内容。
-- 点击“停止任务”并确认后，等待状态结束。只请求停止当前轮次，不回滚文件。验收由主代理在 CLI 完成，使用 `node $cli review $id accept` 或 `node $cli review $id revise` 更新面板，续派会重置当前轮次的验收标记。
+- 点击“停止任务”并确认后，等待状态结束。只请求停止当前轮次，不回滚文件。验收由主代理在 CLI 完成，使用 `node $cli review $id accept --attempt N` 或 `node $cli review $id revise --attempt N` 更新面板。N 必须是本次已核实的轮次。相同结论幂等，修改时加 `--correct --evidence` 并从 stdin 提交含 reason 的 JSON，保留原结论，续派会重置当前轮次的验收标记。
 
 ## 复验和整合
 
@@ -154,7 +168,7 @@ Headless 子进程仅继承操作系统目录、用户目录、命令搜索路�
 
 - 调度器在 `start`、`run`、`resume` 和 `doctor` 的 Headless 检查中使用 `--patch` 加载 `scripts/flash-max.yml`，指定 `deepseek-account`、`deepseek-flash` 和 `reasoningEffort: max`。需要支持此配置的 DSH 及对应模型权限。面板显示派工预设，不代表服务端计费证明。此配置不修改桌面或其他 Headless 会话的默认值。
 
-- Windows 桌面版在状态根下的 `desktop.json` 保存 `{"exe":"<桌面版主程序绝对路径>"}`，或显式设置 `DSH_DESKTOP_EXE`。使用桌面安装包内置 CLI，不调用命令行批处理。已验证 0.3.0-rc.4，升级后重跑 `doctor`。
+- Windows 桌面版在状态根下的 `desktop.json` 保存 `{"exe":"<桌面版主程序绝对路径>"}`，或显式设置 `DSH_DESKTOP_EXE`。使用桌面安装包内置 CLI，不调用命令行批处理。支持 0.3.0-rc.4 和 0.3.0-rc.5，升级后重跑 `doctor`。
 - 独立 CLI 可指定 `DSH_CLI` 为可执行文件或 JS 入口绝对路径，JS 入口需匹配其 Node 要求。未指定桌面端时，非 Windows 系统可直接解析 PATH 中的 `dsh`。
 - `doctor` 仅检查版本和参数。出现 `MISSING_CREDENTIAL` 时，检查 Headless 所选模型和账号插件。桌面版登录不保证 Headless 自动启用账号。只使用明确授权的本地凭证配置，不读取或打印密钥，不把令牌写入参数或任务正文。
 - 若沙箱阻止 DSH 初始化或调用服务，在当前环境允许的范围内申请对应授权。不要改用全权限执行。对写沙箱无法运行的编译工具，由主代理在获准的环境复验。

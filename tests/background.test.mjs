@@ -72,6 +72,7 @@ test('independent work finishes while another task awaits a decision, then escal
   assert.deepEqual(done.events,[{task:'a',attempt:1,type:'completed',status:'reported'}]);
   assert.equal(call(['result','a']).approvals[0].by,'user');
   assert.equal(call(['wait',...group,'--cursor',done.cursor]).reason,'settled');
+  call(['review','a','accept','--attempt','1']);
   assert.equal(call(['resume','a','--background'],'medium').attempt,2);
   const next=call(['wait',...group,'--cursor',done.cursor,'--timeout','5']);
   assert.deepEqual(next.events,[{task:'a',attempt:2,type:'completed',status:'reported'}]);
@@ -102,6 +103,7 @@ test('invalid startup, duplicate ID, execution failure, missing task and dead di
   const dir=join(home,'tasks','gone');
   mkdirSync(dir);
   writeFileSync(join(dir,'state.json'),JSON.stringify({id:'gone',attempt:1,status:'running',pid:2147483647}));
+  assert.equal(call(['result','gone']).status,'interrupted');
   assert.equal(call(['wait','gone','--timeout','0']).events[0].type,'interrupted');
 });
 
@@ -161,6 +163,7 @@ test('native sandbox event escalates once and resume retains the sandbox but ref
 
   const lead={agent:'codex',sandbox:'workspace-write',policy:'on-request',reviewer:'auto_review'};
   env.DISPATCHER_LEAD=JSON.stringify(lead);
+  call(['review','native','accept','--attempt','1']);
   const receipt=call(['resume','native','--background'],'native-test');
   delete env.DISPATCHER_LEAD;
   assert.equal(receipt.permission,'read-only');
@@ -186,6 +189,7 @@ test('native sandbox event escalates once and resume retains the sandbox but ref
   assert.deepEqual(first.lead,lead);
   assert.equal(first.approvals[0].by,'user');
   assert.equal(first.reviewTokens,null);
+  call(['review','native','accept','--attempt','2']);
   const resume=call(['resume','native','--background'],'native-test deny');
   assert.equal(resume.approval,'sandbox');
   const next=call(['wait','native','--timeout','5']).events[0];
@@ -235,6 +239,7 @@ test('overlapping writes to the same path stay in separate worktrees across resu
   assert.equal(slow.status,'running');
   assert.notEqual(slow.cwd,fast.cwd);
   assert.equal(slow.base,fast.base);
+  call(['review','fast','accept','--attempt','1']);
   call(['resume','fast','--background'],'edit:');
   assert.equal(call(['wait','fast','--timeout','8']).events[0].attempt,2);
   assert.equal(readFileSync(join(fast.cwd,'a.txt'),'utf8'),'second');
@@ -253,6 +258,7 @@ test('direct writer excludes other direct jobs and releases on cancel',t=>{
   const options={role:'implement',scope:['a.txt']};
   assert.equal(start('slow','hang edit:',options).workMode,'direct');
   assert.match(start('conflict','edit:',options,false,false).error,/writer locked/);
+  assert.equal(existsSync(join(home,'tasks','conflict')),false);
   call(['cancel','slow']);
   assert.equal(call(['wait','slow','--timeout','8']).events[0].type,'cancelled');
   start('next','edit:',options);

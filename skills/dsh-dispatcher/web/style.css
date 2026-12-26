@@ -345,3 +345,24 @@ dialog .line{justify-content:end}
 .reading .pad{padding-top:9px}
 .reading #name{font-size:1rem;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+.archivedFilter{display:inline-flex;align-items:center;gap:3px;cursor:pointer}
+.archivedFilter input,progress{accent-color:var(--brand)}
+#groupInfo{width:500px;max-width:94vw;max-height:90dvh}
+#groupInfo form,#groupInfo dl,.roleUsage>div{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#groupInfo dl{display:grid;grid-template-columns:1fr auto;gap:9px;font-size:.87rem}
+#groupInfo dt,.groupTiles span,#groupInfo p{color:var(--muted)}
+#groupInfo dd{text-align:right;font-weight:600;margin:0}
+.groupTiles{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:16px 0;font-size:.78rem}
+.groupTiles>div{padding:10px;background:var(--soft);border-radius:8px}
+.groupTiles strong{display:block;color:var(--accent);font-size:1.3rem}
+.roleUsage{border-top:1px solid var(--line);padding-top:10px}
+.roleUsage>div{margin:8px 0;font-size:.82rem}
+.roleUsage span{min-width:100px}
+.roleUsage progress{height:7px;flex:1;min-width:30px}
+.roleUsage b{min-width:70px;text-align:right}
+#groupInfo p{font-size:.8rem;margin:12px 0 0}
+.decision:has(.reviewNote){flex-wrap:wrap}
+.reviewNote{flex-basis:100%;white-space:pre-wrap}
+@media(max-width:950px){#updated{display:none}.live{gap:5px}}
+@media(max-width:500px){#connection{font-size:0;gap:0}.groupTiles>div{padding:6px}#groupInfo{padding:14px}}
