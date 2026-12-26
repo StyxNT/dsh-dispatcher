@@ -10,6 +10,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {summarize} from './metrics.mjs';
 import {protectedPath as sensitive} from './baseline.mjs';
 import {current} from './lifecycle.mjs';
+import {treeDirectory} from './worktrees.mjs';
 import {validWarning} from './budget.mjs';
 import {modelOptions} from './settings.mjs';
 import {clean, home} from './dsh.mjs';
@@ -317,7 +318,16 @@ async function treeCommand(...args){
   return JSON.parse(stdout);
 }
 
-export function createDashboard() {
+function openExplorer(directory){
+  return new Promise((resolve,reject)=>{
+    const exe=join(process.env.SystemRoot,'explorer.exe');
+    const child=spawn(exe,[directory],{shell:false,stdio:'ignore'});
+    child.once('error',reject);
+    child.once('spawn',()=>{child.unref();resolve();});
+  });
+}
+
+export function createDashboard({openDirectory=process.platform==='win32'?openExplorer:null}={}) {
   let scan;
   const server=createServer(async (req,res)=>{
     const host='127.0.0.1:'+req.socket.localPort;
@@ -344,7 +354,19 @@ export function createDashboard() {
       }
       if(req.url==='/api/worktrees'&&req.method==='GET'){
         scan??=treeCommand('worktrees').finally(()=>{scan=null;});
-        return send(200,await scan);
+        const rows=await scan;
+        return send(200,openDirectory?rows:rows.map(r=>({...r,canOpen:false})));
+      }
+      const openRoute=/^\/api\/worktrees\/([A-Za-z0-9_-]+)\/open$/.exec(req.url);
+      if(openRoute){
+        if(req.method!=='POST')return send(405,{});
+        if(req.headers.origin!=='http://'+host)return send(403,{});
+        if(req.headers['transfer-encoding']||Number(req.headers['content-length']||0)!==0)return send(400,{});
+        if(!openDirectory)return send(501,{});
+        const directory=treeDirectory(root,openRoute[1]);
+        if(!directory)return send(404,{});
+        try{await openDirectory(directory);}catch{return send(503,{});}
+        return send(200,{opened:true});
       }
       const reclaimRoute=/^\/api\/worktrees\/([A-Za-z0-9_-]+)\/reclaim$/.exec(req.url);
       if(reclaimRoute){

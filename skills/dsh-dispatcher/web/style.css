@@ -425,7 +425,12 @@ dialog .line{justify-content:end}
 #treeSummary [aria-pressed=true],#treeSummary [aria-pressed=true] strong{color:var(--accent)}
 #treeSearch{flex:1;border:1px solid var(--line);border-radius:7px;padding:6px 10px}
 .treeRow{display:grid;grid-template-columns:18px minmax(0,1fr) minmax(150px,25%) 100px;align-items:center;gap:12px;padding:11px 10px;border-bottom:1px solid var(--line)}
-.treeRow>span:last-child{text-align:right}
+.treeRow>span:nth-child(4){text-align:right}
+.folderHeading{display:none}
+.hasFolders .treeRow{grid-template-columns:18px minmax(0,1fr) minmax(145px,24%) 90px 80px}
+.hasFolders .folderHeading{display:block;text-align:center}
+.openTree{padding-inline:6px;justify-self:center}
+.openTree:hover{background:var(--tint);border-color:var(--accent)}
 .treeRow input{accent-color:var(--brand);margin:0;width:15px;height:15px}
 .treeHeading{color:var(--muted);background:var(--soft);font-size:.78rem;padding-block:7px;margin-bottom:-14px}
 #treeList{overflow:auto;min-height:70px;max-height:50dvh;scrollbar-gutter:stable}
@@ -446,9 +451,12 @@ dialog .line{justify-content:end}
  #treeSummary{grid-template-columns:repeat(2,1fr);gap:5px}
  #treeSummary button{padding:6px 9px}
  #treeSummary strong{font-size:.9rem;margin:0}
- .treeRow{grid-template-columns:16px minmax(0,1fr) 80px;gap:4px 8px;padding:8px 4px}
- .treeRow>span:last-child{grid-column:3;grid-row:1}
+ .treeRow,.hasFolders .treeRow{grid-template-columns:16px minmax(0,1fr) 80px;gap:4px 8px;padding:8px 4px}
+ .treeRow>span:nth-child(4){grid-column:3;grid-row:1}
  .treeStatus{grid-column:2/-1}
+ .hasFolders .treeStatus{grid-column:2;grid-row:2}
+ .hasFolders .folderHeading{display:none}
+ .openTree{grid-column:3;grid-row:2;justify-self:end}
  .treeStatus code{display:inline;margin-left:5px}
  .treeHeading{margin-bottom:-10px}
  .treeHeading span:nth-child(3){display:none}

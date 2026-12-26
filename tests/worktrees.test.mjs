@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,existsSync,unlinkSync,rmSync,realpathSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,existsSync,unlinkSync,rmSync,realpathSync,symlinkSync,renameSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {inspectTree} from '../skills/dsh-dispatcher/scripts/cleanup.mjs';
 
 test('worktree manager requires a complete main snapshot and a fresh local preview',async t=>{
   const home=realpathSync(mkdtempSync(join(tmpdir(),'trees-')));
   t.after(()=>rmSync(home,{recursive:true,force:true}));
+  process.env.DISPATCHER_HOME=home;
+  const {inspectTree}=await import('../skills/dsh-dispatcher/scripts/cleanup.mjs');
   const repo=join(home,'project'),dir=join(home,'tasks','sample'),cwd=join(dir,'tree');
   mkdirSync(dir,{recursive:true});
   mkdirSync(repo);
@@ -52,9 +53,9 @@ test('worktree manager requires a complete main snapshot and a fresh local previ
   writeFileSync(join(cwd,'ignored'),'local');
   assert.equal(check(),'changes');
   unlinkSync(join(cwd,'ignored'));
-  process.env.DISPATCHER_HOME=home;
   const {createDashboard}=await import('../skills/dsh-dispatcher/scripts/dashboard.mjs');
-  const server=createDashboard();
+  const opened=[];
+  const server=createDashboard({openDirectory:path=>opened.push(path)});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>server.close());
   const url='http://127.0.0.1:'+server.address().port;
@@ -69,6 +70,42 @@ test('worktree manager requires a complete main snapshot and a fresh local previ
   assert.equal(row.project,'project');
   assert(!JSON.stringify(row).includes('trees-'));
   assert.match(row.key,/^[0-9a-f]{64}$/);
+  const open=(options={})=>fetch(url+'/api/worktrees/sample/open',{
+    method:'POST',headers:{...headers,Origin:url},...options
+  });
+  assert.equal(row.canOpen,true);
+  assert.equal((await open({method:'GET'})).status,405);
+  assert.equal((await open({headers})).status,403);
+  assert.equal((await open({headers:{Origin:url}})).status,403);
+  assert.equal((await open({headers:{...headers,Origin:'https://example.invalid'}})).status,403);
+  assert.equal((await open({body:JSON.stringify({path:repo})})).status,400);
+  assert.equal((await open()).status,200);
+  assert.deepEqual(opened,[cwd]);
+  assert.equal(readFileSync(state,'utf8'),JSON.stringify(job));
+  assert.equal(readFileSync(join(cwd,'edit'),'utf8'),'after');
+  for(const patch of [{cwd:repo},{workMode:'direct'},{id:'other'},{treeState:'removed'}]){
+    writeFileSync(state,JSON.stringify({...job,...patch}));
+    assert.equal((await open()).status,404);
+  }
+  writeFileSync(state,JSON.stringify({...job,workMode:undefined}));
+  assert.equal((await open()).status,200);
+  const saved=join(dir,'saved');
+  renameSync(cwd,saved);
+  assert.equal((await open()).status,404);
+  await t.test('refuses a redirected tree even if its target is a checkout',async t=>{
+    try{symlinkSync(saved,cwd,'junction');}
+    catch(err){
+      if(err.code==='EPERM')return t.skip('Sandbox blocks creation of directory links');
+      throw err;
+    }
+    try{
+      assert.equal((await open()).status,404);
+      assert.equal((await scan())[0].canOpen,false);
+    }finally{unlinkSync(cwd);}
+  });
+  renameSync(saved,cwd);
+  writeFileSync(state,JSON.stringify(job));
+  assert.deepEqual(opened,[cwd,cwd]);
   const post=(extra={})=>fetch(url+'/api/worktrees/sample/reclaim',{
     method:'POST',headers:{...headers,Origin:url,'X-Tree-Preview':row.key,...extra}
   });
@@ -83,6 +120,9 @@ test('worktree manager requires a complete main snapshot and a fresh local previ
   assert.equal((await post()).status,409);
   const [removed]=await scan();
   assert.equal(removed.state,'removed');
+  assert.equal(removed.canOpen,false);
+  assert.equal((await open()).status,404);
+  assert.equal(opened.length,2);
   assert.equal(removed.commit,head);
   assert.equal(removed.bytes,row.bytes);
   assert.equal(JSON.parse(readFileSync(join(dir,'round-1.json'))).treeCommit,head);

@@ -33,6 +33,7 @@ export function setupTrees($,el,refresh){
       summary.append(button);
     }
     const filtered=visible(filter),eligible=filtered.filter(r=>r.key);
+    dialog.classList.toggle('hasFolders',filtered.some(r=>r.canOpen));
     function selection(){
       all.disabled=busy||!eligible.length;
       all.checked=eligible.length>0&&selected.size===eligible.length;
@@ -64,7 +65,31 @@ export function setupTrees($,el,refresh){
       }
       const bytes=el('span','',size(r.bytes));
       if(r.bytes!=null)bytes.title=r.bytes.toLocaleString()+' 字节';
-      row.append(box,task,state,bytes);list.append(row);
+      row.append(box,task,state,bytes);
+      if(r.canOpen){
+        const open=el('button','openTree','打开目录');
+        open.title='在文件资源管理器中打开 '+r.id;
+        open.setAttribute('aria-label',open.title);
+        open.disabled=busy;
+        open.onclick=async()=>{
+          if(busy)return;
+          open.disabled=true;
+          try{
+            const res=await fetch('/api/worktrees/'+r.id+'/open',{method:'POST',headers});
+            if(!open.isConnected||busy)return;
+            if(res.status===404){
+              note.textContent='工作树已移除或路径有变，请重新检查。';
+              return;
+            }
+            if(!res.ok)throw Error();
+            note.textContent='已请求资源管理器打开 '+r.id+'。查看目录不会暂停自动回收。';
+          }catch{
+            if(open.isConnected&&!busy)note.textContent='无法打开目录，请检查本机面板和资源管理器。';
+          }finally{open.disabled=busy;}
+        };
+        row.append(open);
+      }
+      list.append(row);
     }
   }
   function setBusy(value){
@@ -83,7 +108,10 @@ export function setupTrees($,el,refresh){
     finally{setBusy(false);}
   }
   apply.onclick=async()=>{
-    if(!selected.size||busy||!window.confirm('确认回收所选 '+selected.size+' 棵工作树（'+total([...selected])+'）？请先停止编辑。将逐项复验，跳过有变化的任务，保留任务记录。'))return;
+    if(!selected.size||busy)return;
+    const ids=[...selected].slice(0,6).map(r=>r.id).join('、')+(selected.size>6?' 等':'');
+    if(!window.confirm('确认回收所选 '+selected.size+' 棵工作树（'+total([...selected])+'）？\n'+ids+
+      '\n将直接删除本地工作树目录，不经过回收站。请先停止编辑。系统会逐项复验，跳过有变化的任务并保留任务记录。'))return;
     applying=$('closeTrees').disabled=true;setBusy(true);
     let done=0,skipped=0,unknown=0;
     for(const r of selected){
