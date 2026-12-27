@@ -1,6 +1,6 @@
 # DSH Dispatcher
 
-首次安装、换机或检查环境时，先执行 [安装与验收清单](skills/dsh-dispatcher/references/install.md)。只有本文件时，从 [GitHub 仓库](https://github.com/StyxNT/dsh-dispatcher) 获取完整目录。
+首次安装、换机或检查环境时，先执行 [安装与验收清单](skills/dsh-dispatcher/references/install.md)。
 
 DSH Dispatcher（`dsh-dispatcher`）是通用 Agent Skill，供任意具备读取 Skill 和执行 CLI 权限的主代理调用。主代理负责设计、拆解和独立验收，通过 DeepSeek Harness Headless 委派调查、实现和返工。写任务默认按 `auto` 选择原目录或独立 Git worktree。调度器不会自动合并或发布。
 
